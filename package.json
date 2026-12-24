@@ -1,0 +1,33 @@
+{
+  "name": "my-scans",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "copy-opencv": "node scripts/copy-opencv.mjs",
+    "predev": "npm run copy-opencv",
+    "dev": "vite",
+    "prebuild": "npm run copy-opencv",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
+    "@techstark/opencv-js": "^4.12.0-release.1",
+    "dexie": "^4.4.7",
+    "dexie-react-hooks": "^4.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.8"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.4.0",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.6",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}

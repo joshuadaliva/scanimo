@@ -1,0 +1,231 @@
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { detect, shrink, warmup } from '../cv'
+import { quickSave, startDraft } from '../draft'
+import { pagesOf } from '../db'
+import { usePhotoUpload } from '../upload'
+import { BlobImage, Button, Icon, IconButton, Notice, Spinner } from '../components/ui'
+
+const HOLD = 1100 // ms the paper must stay still before auto-capture
+const moved = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p.x - b[i].x, p.y - b[i].y)))
+
+export default function Camera() {
+  const go = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const docId = Number(params.get('doc')) || undefined
+  const pageId = Number(params.get('page')) || undefined // set when retaking a page
+  const folderId = Number(params.get('folder')) || undefined
+
+  const video = useRef()
+  const box = useRef()
+  const file = useRef()
+  const live = useRef({ steadySince: 0, last: null, taken: null, busy: false })
+  const [state, setState] = useState('starting') // starting | on | error
+  const [problem, setProblem] = useState('')
+  const [quad, setQuad] = useState(null) // points on screen
+  const [hold, setHold] = useState(0)
+  const [auto, setAuto] = useState(true)
+  const [many, setMany] = useState(!!docId && !pageId)
+  const [torch, setTorch] = useState(null) // null = this phone can't
+  const [saving, setSaving] = useState(0)
+  const [flash, setFlash] = useState(0)
+  const [error, setError] = useState('')
+  const queue = useRef(Promise.resolve())
+  const gone = useRef(false)
+  const target = useRef()
+  target.current = { docId: target.current?.docId || docId, pageId, folderId }
+
+  const upload = usePhotoUpload(target.current)
+  const pages = useLiveQuery(() => (docId ? pagesOf(docId) : []), [docId]) || []
+
+  // Start the camera
+  useEffect(() => {
+    let stream
+    let off = false
+    gone.current = false
+    warmup().catch(() => setError('The scanner could not load. Check your internet and reload the app.'))
+    ;(async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('insecure')
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } },
+        })
+        if (off) return stream.getTracks().forEach((t) => t.stop())
+        video.current.srcObject = stream
+        await video.current.play().catch(() => {})
+        if (stream.getVideoTracks()[0].getCapabilities?.().torch) setTorch(false)
+        setState('on')
+      } catch (e) {
+        if (off) return
+        setState('error')
+        setProblem(
+          e.name === 'NotAllowedError' ? 'The camera is blocked. Allow it in your browser’s site settings, then reload.'
+            : e.message === 'insecure' ? 'The camera only works on HTTPS or localhost.'
+              : e.name === 'NotFoundError' ? 'No camera was found on this device.'
+                : 'The camera is not available. Another app may be using it.')
+      }
+    })()
+    return () => { off = true; gone.current = true; stream?.getTracks().forEach((t) => t.stop()) }
+  }, [])
+
+  async function capture() {
+    const v = video.current
+    if (live.current.busy || !v?.videoWidth) return
+    live.current.busy = true
+    const photo = shrink(v, v.videoWidth, v.videoHeight, 3000)
+    setFlash((n) => n + 1)
+    setHold(0)
+    live.current.steadySince = 0
+    live.current.taken = live.current.last
+    if (!many) {
+      try {
+        await startDraft(photo, target.current)
+        go('/crop')
+      } catch (e) {
+        setError(e.message)
+        live.current.busy = false
+      }
+      return
+    }
+    // Many pages: keep the camera open, save in the background one by one.
+    setSaving((n) => n + 1)
+    queue.current = queue.current.then(async () => {
+      try {
+        const id = await quickSave(photo, target.current)
+        if (!target.current.docId) {
+          target.current.docId = id
+          if (!gone.current) setParams({ doc: id }, { replace: true })
+        }
+      } catch (e) {
+        setError(e.message)
+      } finally {
+        setSaving((n) => n - 1)
+      }
+    })
+    setTimeout(() => { live.current.busy = false }, 500)
+  }
+  const shoot = useRef()
+  shoot.current = capture
+
+  // Look for the paper a few times each second
+  useEffect(() => {
+    if (state !== 'on') return
+    let stop = false
+    let timer
+    const look = async () => {
+      const v = video.current
+      const l = live.current
+      if (v?.videoWidth && !document.hidden && !l.busy) {
+        try {
+          const c = await detect(v, v.videoWidth, v.videoHeight, 320)
+          if (stop) return
+          const now = performance.now()
+          if (c) {
+            const still = l.last && moved(c, l.last) < 0.02
+            if (!still) l.steadySince = now
+            // After a shot, wait for a new page before taking another by itself.
+            if (l.taken && moved(c, l.taken) > 0.09) l.taken = null
+            l.last = still ? c.map((p, i) => ({ x: (p.x + l.last[i].x) / 2, y: (p.y + l.last[i].y) / 2 })) : c
+            l.lost = 0
+            const r = box.current.getBoundingClientRect()
+            const k = Math.max(r.width / v.videoWidth, r.height / v.videoHeight)
+            const dx = (r.width - v.videoWidth * k) / 2
+            const dy = (r.height - v.videoHeight * k) / 2
+            setQuad(l.last.map((p) => `${(p.x * v.videoWidth * k + dx).toFixed(1)},${(p.y * v.videoHeight * k + dy).toFixed(1)}`).join(' '))
+            const part = auto && !l.taken ? Math.min(1, (now - l.steadySince) / HOLD) : 0
+            setHold(part)
+            if (part >= 1) shoot.current()
+          } else if ((l.lost = (l.lost || 0) + 1) > 2) {
+            l.last = null
+            l.taken = null
+            setQuad(null)
+            setHold(0)
+          }
+        } catch { /* the notice from warmup() already tells what is wrong */ }
+      }
+      if (!stop) timer = setTimeout(look, 90)
+    }
+    look()
+    return () => { stop = true; clearTimeout(timer) }
+  }, [state, auto])
+
+  async function toggleTorch() {
+    try {
+      await video.current.srcObject.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: !torch }] })
+      setTorch(!torch)
+    } catch { setTorch(null) }
+  }
+
+  const count = pages.length + saving
+  const leave = () => (docId ? go(`/doc/${docId}`) : go('/'))
+  const hint = !quad ? 'Point at a paper' : !auto ? 'Page found' : live.current.taken ? 'Saved. Show the next page' : 'Page found. Hold still…'
+
+  return (
+    <div className="flex h-dvh flex-col bg-night text-white">
+      <header className="safe-top flex shrink-0 items-center justify-between px-3 pb-3">
+        <IconButton icon="x" label="Close camera" onClick={leave} />
+        <button type="button" aria-pressed={auto} onClick={() => setAuto(!auto)}
+          className="h-11 rounded-[14px] border border-nightline bg-night2 px-4 text-sm font-semibold">Auto-capture {auto ? 'on' : 'off'}</button>
+        {torch === null ? <span className="w-11" /> : (
+          <IconButton icon="bolt" label={torch ? 'Turn flash off' : 'Turn flash on'} onClick={toggleTorch} className={torch ? 'bg-marker text-[#12192b]' : ''} />
+        )}
+      </header>
+
+      <div ref={box} className="relative min-h-0 flex-1 overflow-hidden bg-black">
+        <video ref={video} playsInline muted className="absolute inset-0 size-full object-cover" />
+        {quad && (
+          <svg aria-hidden="true" className="absolute inset-0 size-full">
+            <polygon points={quad} fill="rgba(127,149,255,.18)" stroke="#7F95FF" strokeWidth="3" strokeLinejoin="round" />
+          </svg>
+        )}
+        {flash > 0 && <div key={flash} className="blink pointer-events-none absolute inset-0 bg-white opacity-0" />}
+        {state === 'starting' && <div className="absolute inset-0 flex items-center justify-center"><Spinner /></div>}
+        {state === 'error' && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 bg-night p-8 text-center">
+            <p className="max-w-xs text-base leading-normal">{problem}</p>
+            <Button icon="image" look="white" busy={upload.busy} onClick={() => file.current.click()}>Upload a photo</Button>
+          </div>
+        )}
+        {state === 'on' && (
+          <div aria-live="polite" className="absolute inset-x-0 bottom-5 flex justify-center">
+            <span className={`rounded-xl px-4.5 py-2.5 text-[15px] font-bold ${quad ? 'bg-marker text-[#12192b]' : 'bg-night2 text-white'}`}>{hint}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="safe-bottom flex shrink-0 flex-col gap-4 px-6 pt-4">
+        {!pageId && (
+          <div className="flex justify-center gap-1">
+            {[[false, 'One page'], [true, 'Many pages']].map(([v, text]) => (
+              <button key={text} type="button" aria-pressed={many === v} onClick={() => setMany(v)}
+                className={`h-11 rounded-xl px-4 text-sm ${many === v ? 'bg-night2 font-bold' : 'font-semibold text-nightmuted'}`}>{text}</button>
+            ))}
+          </div>
+        )}
+        <div className="mx-auto flex w-full max-w-sm items-center justify-between">
+          <button type="button" aria-label="Upload a photo" disabled={upload.busy} onClick={() => file.current.click()} className="flex size-14 items-center justify-center rounded-2xl bg-night2">
+            {upload.busy ? <Spinner size={22} /> : <Icon name="image" size={24} />}
+          </button>
+          <button type="button" aria-label="Take the scan" disabled={state !== 'on'} onClick={capture} className="size-21 rounded-full disabled:opacity-40">
+            <svg aria-hidden="true" viewBox="0 0 84 84">
+              <circle cx="42" cy="42" r="38" fill="none" stroke="#2A344B" strokeWidth="5" />
+              <circle cx="42" cy="42" r="38" fill="none" stroke="#FFE45C" strokeWidth="5" strokeLinecap="round" pathLength="100"
+                strokeDasharray={`${hold * 100} 100`} opacity={hold ? 1 : 0} transform="rotate(-90 42 42)" />
+              <circle cx="42" cy="42" r="29" fill="#fff" />
+            </svg>
+          </button>
+          {count > 0 && !pageId ? (
+            <button type="button" disabled={!docId || saving > 0} onClick={() => go(`/doc/${docId}`)} aria-label={`Done, open the ${count} scanned`} className="relative flex size-14 items-center justify-center">
+              {pages.length ? <BlobImage blob={pages.at(-1).thumb} alt="" className="max-h-13 max-w-10 rounded" /> : <Spinner size={22} />}
+              <span className="absolute -top-1 -right-0.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-pen px-1.5 text-[13px] font-bold">{count}</span>
+            </button>
+          ) : <span className="size-14" />}
+        </div>
+      </div>
+      <input ref={file} type="file" accept="image/*" multiple={!pageId} hidden onChange={(e) => { upload.start([...e.target.files]); e.target.value = '' }} />
+      <Notice onClose={() => { setError(''); upload.clear() }}>{error || upload.error}</Notice>
+    </div>
+  )
+}

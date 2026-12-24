@@ -1,0 +1,4 @@
+node_modules
+dist
+public/opencv.js
+.DS_Store

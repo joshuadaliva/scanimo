@@ -1,0 +1,55 @@
+import Dexie from 'dexie'
+
+export const db = new Dexie('my-scans')
+db.version(1).stores({
+  folders: '++id, name',
+  docs: '++id, name, folderId, updatedAt',
+  // original = the photo, result = the finished page, thumb = small preview
+  pages: '++id, docId, [docId+order]',
+})
+
+export const pagesOf = (docId) =>
+  db.pages.where('[docId+order]').between([docId, Dexie.minKey], [docId, Dexie.maxKey]).toArray()
+
+const defaultName = () =>
+  'Scan ' + new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+
+// Adds a page, or replaces one when pageId is given. Makes the document if there is none yet.
+export async function savePage({ docId, pageId, folderId, ...page }) {
+  const id = await db.transaction('rw', db.docs, db.pages, async () => {
+    const now = Date.now()
+    if (pageId) {
+      const old = await db.pages.get(pageId)
+      if (old) {
+        await db.pages.update(pageId, page)
+        await db.docs.update(old.docId, { updatedAt: now })
+        return old.docId
+      }
+    }
+    if (!docId || !(await db.docs.get(docId))) {
+      docId = await db.docs.add({ name: defaultName(), folderId: folderId || 0, createdAt: now, updatedAt: now })
+    }
+    const last = (await pagesOf(docId)).at(-1)
+    await db.pages.add({ ...page, docId, order: last ? last.order + 1 : 0 })
+    await db.docs.update(docId, { updatedAt: now })
+    return docId
+  })
+  navigator.storage?.persist?.().catch(() => {}) // asks the browser not to clear scans by itself
+  return id
+}
+
+export const reorderPages = (ids) =>
+  db.transaction('rw', db.pages, () => Promise.all(ids.map((id, order) => db.pages.update(id, { order }))))
+
+export const deleteDoc = (id) =>
+  db.transaction('rw', db.docs, db.pages, async () => {
+    await db.pages.where('docId').equals(id).delete()
+    await db.docs.delete(id)
+  })
+
+// Scans inside go back to "All".
+export const deleteFolder = (id) =>
+  db.transaction('rw', db.docs, db.folders, async () => {
+    await db.docs.where('folderId').equals(id).modify({ folderId: 0 })
+    await db.folders.delete(id)
+  })

@@ -1,0 +1,190 @@
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+
+const PATHS = {
+  search: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0M20 20l-3.5-3.5',
+  file: 'M14 3H6v18h12V7zM14 3v4h4M9 12h6M9 16h6',
+  gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M18 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0M10 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+  scan: 'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16',
+  x: 'M6 6l12 12M18 6L6 18',
+  back: 'M15 5l-7 7 7 7',
+  bolt: 'M13 3L5 14h6l-1 7 8-11h-6z',
+  image: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M10.6 10a1.6 1.6 0 1 1-3.200 0 1.6 1.6 0 0 1 3.200 0M4 18l5-4 3 2 4-4 5 5',
+  check: 'M5 12.500l4.500 4.500L19 7.500',
+  right: 'M20 4v5h-5M20 9a8 8 0 1 0 .5 5',
+  left: 'M4 4v5h5M4 9a8 8 0 1 1-.5 5',
+  crop: 'M7 2v15h15M2 7h15v15',
+  full: 'M6.500 3h11A1.500 1.500 0 0 1 19 4.500v15a1.500 1.500 0 0 1-1.500 1.500h-11A1.500 1.500 0 0 1 5 19.500v-15A1.500 1.500 0 0 1 6.500 3',
+  pen: 'M4 20l1-4L16 5l3 3L8 19z',
+  plus: 'M12 5v14M5 12h14',
+  share: 'M12 15V4M8 7.500L12 4l4 3.500M5 13v6h14v-6',
+  down: 'M12 4v11M8 11.500l4 3.500 4-3.500M5 20h14',
+  dots: 'M12 5.500h.01M12 12h.01M12 18.500h.01',
+  folder: 'M3 6a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z',
+  trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
+  camera: 'M4 7h4l1.500-2.500h5L16 7h4a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1M15.500 13a3.500 3.500 0 1 1-7 0 3.500 3.500 0 0 1 7 0',
+  prev: 'M19 12H5M11 6l-6 6 6 6',
+  next: 'M5 12h14M13 6l6 6-6 6',
+}
+
+export function Icon({ name, size = 22, width = 2, className = '' }) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth={name === 'dots' ? 2.8 : width} strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 ${className}`}>
+      <path d={PATHS[name]} />
+    </svg>
+  )
+}
+
+export function IconButton({ icon, label, className = '', ...rest }) {
+  return (
+    <button type="button" aria-label={label} title={label}
+      className={`flex size-11 shrink-0 items-center justify-center rounded-[14px] disabled:opacity-40 ${className}`} {...rest}>
+      <Icon name={icon} />
+    </button>
+  )
+}
+
+const LOOKS = {
+  primary: 'bg-pen text-white',
+  plain: 'bg-surface text-ink border border-edge',
+  white: 'bg-white text-[#12192b]',
+  danger: 'bg-[#b42318] text-white',
+}
+export function Button({ icon, look = 'primary', busy, className = '', children, ...rest }) {
+  return (
+    <button type="button" disabled={busy || rest.disabled} {...rest}
+      className={`flex h-14 items-center justify-center gap-2.5 rounded-2xl px-4 text-base font-bold whitespace-nowrap disabled:opacity-60 ${LOOKS[look]} ${className}`}>
+      {busy ? <Spinner size={20} /> : icon && <Icon name={icon} size={20} />}
+      <span>{children}</span>
+    </button>
+  )
+}
+
+export function Spinner({ size = 28 }) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" className="shrink-0 animate-spin" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+      <circle cx="12" cy="12" r="9" opacity=".25" /><path d="M21 12a9 9 0 0 0-9-9" />
+    </svg>
+  )
+}
+
+// Shows a Blob from the database as a picture.
+export function BlobImage({ blob, ...rest }) {
+  const [url, setUrl] = useState()
+  useEffect(() => {
+    if (!blob) return
+    const u = URL.createObjectURL(blob)
+    setUrl(u)
+    return () => URL.revokeObjectURL(u)
+  }, [blob])
+  return url ? <img src={url} draggable={false} {...rest} /> : null
+}
+
+// Bottom sheet on phones, centered box on bigger screens.
+export function Sheet({ title, onClose, children }) {
+  const ref = useRef()
+  useEffect(() => {
+    const d = ref.current
+    if (!d.open) d.showModal()
+    return () => d.close()
+  }, [])
+  return (
+    <dialog ref={ref} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose() }}
+      onClick={(e) => { if (e.target === ref.current) onClose() }}
+      className="sheet mb-0 w-full max-w-full rounded-t-[28px] bg-surface p-0 text-ink sm:mb-auto sm:max-w-md sm:rounded-[28px]">
+      <div className="safe-bottom flex flex-col gap-4 px-5 pt-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="min-w-0 truncate text-[22px] font-extrabold tracking-tight">{title}</h2>
+          <IconButton icon="x" label="Close" onClick={onClose} className="-mr-2" />
+        </div>
+        {children}
+      </div>
+    </dialog>
+  )
+}
+
+export function MenuItem({ icon, danger, children, ...rest }) {
+  return (
+    <button type="button" className={`flex min-h-13 w-full items-center gap-3.5 rounded-xl px-2 text-left text-base font-semibold disabled:opacity-40 ${danger ? 'text-danger' : ''}`} {...rest}>
+      <Icon name={icon} /><span className="min-w-0 truncate">{children}</span>
+    </button>
+  )
+}
+
+export function NameSheet({ title, label, value = '', action = 'Save', onSave, onClose }) {
+  const [name, setName] = useState(value)
+  return (
+    <Sheet title={title} onClose={onClose}>
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSave(name.trim()) }}>
+        <Field label={label} value={name} onChange={setName} autoFocus />
+        <Button type="submit" disabled={!name.trim()}>{action}</Button>
+      </form>
+    </Sheet>
+  )
+}
+
+export function Field({ label, value, onChange, ...rest }) {
+  return (
+    <label className="flex flex-col gap-2 text-sm font-bold">
+      {label}
+      <input value={value} maxLength={80} onChange={(e) => onChange(e.target.value)} {...rest}
+        className="h-13 w-full rounded-[14px] border border-edge bg-surface px-4 text-base font-medium" />
+    </label>
+  )
+}
+
+export function ConfirmSheet({ title, text, action, onYes, onClose }) {
+  return (
+    <Sheet title={title} onClose={onClose}>
+      <p className="text-base leading-normal text-muted">{text}</p>
+      <div className="flex gap-2.5">
+        <Button look="plain" className="flex-1" onClick={onClose}>Keep</Button>
+        <Button look="danger" className="flex-1" onClick={onYes}>{action}</Button>
+      </div>
+    </Sheet>
+  )
+}
+
+export function Notice({ children, onClose }) {
+  if (!children) return null
+  return (
+    <div role="alert" className="fixed inset-x-4 top-4 z-50 mx-auto flex max-w-md items-center gap-2 rounded-2xl bg-marker py-2 pr-2 pl-4 text-[15px] font-semibold text-[#12192b] shadow-lg">
+      <span className="flex-1">{children}</span>
+      <IconButton icon="x" label="Dismiss" onClick={onClose} />
+    </div>
+  )
+}
+
+export function TopBar({ title, onBack, children }) {
+  return (
+    <header className="safe-top flex shrink-0 items-center gap-1 px-3 pb-2">
+      <IconButton icon="back" label="Back" onClick={onBack} />
+      <h1 className="min-w-0 flex-1 truncate text-center text-lg font-bold">{title}</h1>
+      {children || <span className="w-11" />}
+    </header>
+  )
+}
+
+export function BottomNav({ on, folderId }) {
+  const item = (to, icon, text) => (
+    <Link to={to} aria-current={on === to ? 'page' : undefined}
+      className={`flex flex-1 flex-col items-center justify-center gap-1.5 text-xs ${on === to ? 'font-extrabold text-accent' : 'font-semibold text-muted'}`}>
+      <Icon name={icon} size={24} /><span>{text}</span>
+    </Link>
+  )
+  return (
+    <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
+      <div className="mx-auto flex h-[78px] max-w-xl px-5">
+        {item('/', 'file', 'Scans')}
+        <div className="flex w-[104px] justify-center">
+          <Link to={`/camera${folderId ? `?folder=${folderId}` : ''}`} aria-label="Scan a document"
+            className="-mt-7.5 flex size-19 items-center justify-center rounded-[28px] border-6 border-surface bg-pen text-white">
+            <Icon name="scan" size={32} width={2.2} />
+          </Link>
+        </div>
+        {item('/settings', 'gear', 'Settings')}
+      </div>
+    </nav>
+  )
+}
