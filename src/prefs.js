@@ -18,6 +18,8 @@ export const getModel = () => get('gemini-model', DEFAULT_MODEL)
 export const setModel = (v) => set('gemini-model', v)
 export const getPaper = () => (PAPERS[get('paper', 'a4')] ? get('paper', 'a4') : 'a4')
 export const setPaper = (v) => set('paper', v)
+export const getLastBackup = () => Number(get('last-backup', 0))
+export const setLastBackup = () => set('last-backup', String(Date.now()))
 export const setModels = (list) => set('gemini-models', JSON.stringify(list))
 export function getModels() {
   let list = STARTER

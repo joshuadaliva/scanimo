@@ -68,7 +68,7 @@ export function layout(item) {
     if (item.align === 'center') x += (item.w - wide) / 2
     if (item.align === 'right') x += item.w - wide
     for (const r of runs) {
-      const bits = stretch ? r.t.split(/(?<= )/) : [r.t]
+      const bits = stretch ? r.t.match(/[^ ]* |[^ ]+$/g) : [r.t]
       for (const t of bits) {
         const w = measure(t, item.font, r.bold, r.italic) * item.size + (t.endsWith(' ') ? stretch : 0)
         out.push({ ...r, t, x, y, w })

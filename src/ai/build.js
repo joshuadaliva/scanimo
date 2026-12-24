@@ -49,6 +49,7 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
   const under = [] // colored areas
   const rules = [] // lines and frames
   const cells = []
+  const tables = [] // kept for Word, which gets a real table
 
   for (const b of reply.boxes || []) {
     const r = rect(b.box_2d)
@@ -57,6 +58,7 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
   }
 
   for (const t of reply.tables || []) {
+    const tid = `t${tables.length + 1}`
     const xs = [...new Set(t.col_edges || [])].sort((a, b) => a - b).map(px)
     const ys = [...new Set(t.row_edges || [])].sort((a, b) => a - b).map(py)
     if (xs.length < 2 || ys.length < 2) continue
@@ -67,8 +69,9 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
       if (!(c.row >= 0 && c.col >= 0 && c.row < r1 && c.col < c1)) continue
       for (let r = c.row; r < r1; r++) for (let k = c.col; k < c1; k++) owner[r][k] = `${c.row},${c.col}`
       const fill = notWhite(c.fill)
-      if (fill) under.push({ id: id(), type: 'box', x: xs[c.col], y: ys[c.row], w: xs[c1] - xs[c.col], h: ys[r1] - ys[c.row], fill, stroke: null })
+      if (fill) under.push({ id: id(), type: 'box', x: xs[c.col], y: ys[c.row], w: xs[c1] - xs[c.col], h: ys[r1] - ys[c.row], fill, stroke: null, table: tid, at: `${c.row},${c.col}` })
     }
+    tables.push({ id: tid, xs, ys, border: ['all', 'rows', 'outside', 'none'].includes(t.border) ? t.border : 'all', owner })
     const seen = {}
     owner.forEach((row, r) => row.forEach((o, c) => {
       const b = (seen[o] ||= { x: xs[c], y: ys[r], r: xs[c + 1], b: ys[r + 1] })
@@ -77,7 +80,7 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
     }))
     cells.push(...Object.values(seen))
 
-    const line = (x1, y1, x2, y2) => rules.push({ id: id(), type: 'line', x1, y1, x2, y2, width: 0.75, color: '#000000', style: 'solid' })
+    const line = (x1, y1, x2, y2) => rules.push({ id: id(), type: 'line', x1, y1, x2, y2, width: 0.75, color: '#000000', style: 'solid', table: tid })
     const R = ys.length - 1
     const C = xs.length - 1
     // Draws an edge in pieces, skipping the parts inside merged cells.
@@ -209,5 +212,5 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
     }
   }
 
-  return { paper, W, H, map, model, checked: false, items: [...under, ...pictures, ...rules, ...texts] }
+  return { paper, W, H, map, model, checked: false, tables, items: [...under, ...pictures, ...rules, ...texts] }
 }

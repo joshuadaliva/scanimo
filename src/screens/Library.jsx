@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, deleteDoc, deleteFolder, pagesOf } from '../db'
+import { db, deleteDoc, deleteFolder, pagesOf, updateDoc } from '../db'
 import { usePhotoUpload } from '../upload'
 import { AiTag, BlobImage, BottomNav, Button, ConfirmSheet, Icon, IconButton, MenuItem, NameSheet, Notice, Sheet } from '../components/ui'
 
@@ -160,14 +160,14 @@ export default function Library() {
       )}
       {sheet?.kind === 'rename' && (
         <NameSheet title="Rename scan" label="Name" value={doc.name} onClose={close}
-          onSave={async (name) => { await db.docs.update(doc.id, { name }); close() }} />
+          onSave={async (name) => { await updateDoc(doc.id, { name }); close() }} />
       )}
       {sheet?.kind === 'move' && (
         <Sheet title="Move to folder" onClose={close}>
           <div className="max-h-[50dvh] overflow-y-auto">
             {[{ id: 0, name: 'No folder' }, ...folders].map((f) => (
               <MenuItem key={f.id} icon={(doc.folderId || 0) === f.id ? 'check' : 'folder'}
-                onClick={async () => { await db.docs.update(doc.id, { folderId: f.id }); close() }}>{f.name}</MenuItem>
+                onClick={async () => { await updateDoc(doc.id, { folderId: f.id }); close() }}>{f.name}</MenuItem>
             ))}
             {!folders.length && <p className="px-2 pt-2 text-sm text-muted">Tap “+ Folder” on the main screen to make one first.</p>}
           </div>

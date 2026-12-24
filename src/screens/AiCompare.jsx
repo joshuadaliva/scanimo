@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, pagesOf } from '../db'
+import { db, markChecked, pagesOf } from '../db'
 import { PAPERS } from '../prefs'
 import AiPage, { useFonts } from '../components/AiPage'
 import { Button, IconButton, Spinner, TopBar, useBlobUrl } from '../components/ui'
@@ -49,7 +49,7 @@ export default function AiCompare() {
     setSplit(Math.min(100, Math.max(0, ((e.clientX - r.left) / r.width) * 100)))
   }
   async function good() {
-    await db.pages.update(pageId, { ai: { ...ai, checked: true, items: ai.items.map((t) => (t.unsure ? { ...t, unsure: [] } : t)) } })
+    await markChecked(pageId, ai)
     if (next) { setSplit(50); go(`/compare/${next.id}`, { replace: true }) } else go(`/doc/${page.docId}`)
   }
 

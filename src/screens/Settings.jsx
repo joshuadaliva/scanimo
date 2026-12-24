@@ -1,8 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLiveQuery } from 'dexie-react-hooks'
 import { listModels } from '../ai/gemini'
-import { PAPERS, getKey, getModel, getModels, getPaper, setKey, setModel, setModels, setPaper } from '../prefs'
-import { BottomNav, Button, Select } from '../components/ui'
+import { makeBackup, restoreBackup } from '../backup'
+import { db } from '../db'
+import { canShare, saveFiles } from '../export'
+import { PAPERS, getKey, getLastBackup, getModel, getModels, getPaper, setKey, setLastBackup, setModel, setModels, setPaper } from '../prefs'
+import { BottomNav, Button, Icon, Select, Spinner } from '../components/ui'
 import { getTheme, setTheme } from '../theme'
 
 const Section = ({ title, children }) => (
@@ -81,10 +85,76 @@ export default function Settings() {
         </Section>
 
         <Section title="Your files">
-          <p className="text-sm leading-normal text-muted">Scans live in this browser. They only leave your phone when you use Scan with AI or share them. Clearing the browser’s data deletes them, so export the ones you need to keep.</p>
+          <Files />
+          <p className="text-sm leading-normal text-muted">Scans live in this browser. Clearing its data deletes them, so back up often. They only leave your phone when you use Scan with AI or share them.</p>
         </Section>
       </main>
       <BottomNav on="/settings" />
+    </>
+  )
+}
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+const size = (b) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`)
+
+function Files() {
+  const picker = useRef()
+  const count = useLiveQuery(() => db.docs.count())
+  const [used, setUsed] = useState(0)
+  const [busy, setBusy] = useState('') // '' | 'backup' | 'restore'
+  const [part, setPart] = useState(0)
+  const [file, setFile] = useState(null)
+  const [note, setNote] = useState(null) // { ok, text }
+  const [last, setLast] = useState(getLastBackup)
+
+  useEffect(() => { db.pages.toArray().then((all) => setUsed(all.reduce((n, p) => n + (p.original?.size || 0) + (p.result?.size || 0), 0))) }, [count, busy])
+
+  async function backup() {
+    setBusy('backup'); setNote(null); setPart(0)
+    try { setFile(await makeBackup(setPart)) } catch (e) { setNote({ text: e.message }) }
+    setBusy('')
+  }
+  const finish = () => { setLastBackup(); setLast(Date.now()); setFile(null); setNote({ ok: true, text: 'Backup made. Keep it somewhere safe, such as Google Drive.' }) }
+  async function share() {
+    try { await navigator.share({ files: [file], title: file.name }); finish() } catch (e) { if (e.name !== 'AbortError') setNote({ text: 'Sharing did not work. Use Save instead.' }) }
+  }
+  async function restore(f) {
+    if (!f) return
+    setBusy('restore'); setNote(null)
+    try {
+      const r = await restoreBackup(f)
+      const said = [r.added && `${plural(r.added, 'scan')} restored`, r.updated && `${plural(r.updated, 'scan')} updated`, r.same && `${plural(r.same, 'scan')} already here`].filter(Boolean)
+      setNote({ ok: true, text: said.length ? `${said.join(', ')}.` : 'This backup has no scans.' })
+    } catch (e) {
+      setNote({ text: e.name === 'QuotaExceededError' ? 'This phone is out of space, so the restore stopped. The scans restored so far are kept.' : e.message })
+    }
+    setBusy('')
+  }
+  const row = (id, icon, title, text, onClick, disabled) => (
+    <button type="button" disabled={!!busy || disabled} onClick={onClick} className="flex min-h-16 w-full items-center gap-3.5 px-4 py-2.5 text-left disabled:opacity-55">
+      <span className="text-accent">{busy === id ? <Spinner size={22} /> : <Icon name={icon} />}</span>
+      <span className="flex flex-col gap-0.5"><strong className="text-[15px]">{title}</strong><span className="text-[13px] text-muted">{text}</span></span>
+    </button>
+  )
+
+  return (
+    <>
+      <div className="divide-y divide-line rounded-2xl border border-line bg-surface">
+        {row('backup', 'down', 'Back up', busy === 'backup' ? `Packing ${Math.round(part * 100)}%` : count ? `${plural(count, 'scan')}, about ${size(used)}, in one file` : 'No scans to back up yet', backup, !count)}
+        {row('restore', 'up', 'Restore', busy === 'restore' ? 'Adding your scans' : 'Adds scans from a backup. Nothing here is deleted', () => picker.current.click())}
+      </div>
+      {file && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-4">
+          <p className="text-[15px] font-bold break-words">{file.name} is ready, {size(file.size)}</p>
+          <div className="flex gap-2.5">
+            <Button icon="down" look={canShare([file]) ? 'plain' : 'primary'} className="flex-1" onClick={() => { saveFiles([file]); finish() }}>Save</Button>
+            {canShare([file]) && <Button icon="share" className="flex-1" onClick={share}>Share</Button>}
+          </div>
+        </div>
+      )}
+      {note && <p role="status" className={`text-sm font-semibold ${note.ok ? '' : 'text-danger'}`}>{note.text}</p>}
+      <p className="text-sm text-muted">Last backup: {last ? new Date(last).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'never'}. Your Gemini key is not included.</p>
+      <input ref={picker} type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden onChange={(e) => { restore(e.target.files[0]); e.target.value = '' }} />
     </>
   )
 }

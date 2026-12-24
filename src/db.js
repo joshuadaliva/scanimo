@@ -1,4 +1,5 @@
 import Dexie from 'dexie'
+import { allText } from './ai/layout'
 
 export const db = new Dexie('my-scans')
 db.version(1).stores({
@@ -39,10 +40,28 @@ export async function savePage({ docId, pageId, folderId, ...page }) {
 }
 
 // Keeps the AI page next to the scan it was made from.
-export const saveAi = (pageId, ai, aiText) => db.pages.update(pageId, { ai, aiText })
+export const saveAi = (pageId, ai, aiText) =>
+  db.transaction('rw', db.docs, db.pages, async () => {
+    await db.pages.update(pageId, { ai, aiText })
+    await touch((await db.pages.get(pageId)).docId)
+  })
+export const markChecked = (pageId, ai) =>
+  saveAi(pageId, { ...ai, checked: true, items: ai.items.map((t) => (t.unsure ? { ...t, unsure: [] } : t)) }, allText(ai.items))
 
-export const reorderPages = (ids) =>
-  db.transaction('rw', db.pages, () => Promise.all(ids.map((id, order) => db.pages.update(id, { order }))))
+// Changes to a scan. The date tells a backup which copy is newer.
+const touch = (docId, more) => db.docs.update(docId, { ...more, updatedAt: Date.now() })
+export const updateDoc = touch
+export const deletePage = (page) =>
+  db.transaction('rw', db.docs, db.pages, async () => {
+    await db.pages.delete(page.id)
+    await touch(page.docId)
+  })
+
+export const reorderPages = (docId, ids) =>
+  db.transaction('rw', db.docs, db.pages, async () => {
+    await Promise.all(ids.map((id, order) => db.pages.update(id, { order })))
+    await touch(docId)
+  })
 
 export const deleteDoc = (id) =>
   db.transaction('rw', db.docs, db.pages, async () => {

@@ -4,7 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core'
 import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { db, deleteDoc, pagesOf, reorderPages } from '../db'
+import { db, deleteDoc, deletePage, pagesOf, reorderPages, updateDoc } from '../db'
 import { readPhoto } from '../cv'
 import { openDraft } from '../draft'
 import { canShare, makeFiles, saveFiles } from '../export'
@@ -36,7 +36,7 @@ export default function Document() {
   const arrange = (from, to) => {
     const next = arrayMove(ids, from, to)
     setOrder(next)
-    reorderPages(next)
+    reorderPages(id, next)
   }
   async function edit(p, n) {
     try {
@@ -76,7 +76,7 @@ export default function Document() {
 
       {sheet?.kind === 'export' && <ExportSheet doc={doc} pages={pages} onClose={close} />}
       {sheet?.kind === 'rename' && (
-        <NameSheet title="Rename scan" label="Name" value={doc.name} onClose={close} onSave={async (name) => { await db.docs.update(id, { name }); close() }} />
+        <NameSheet title="Rename scan" label="Name" value={doc.name} onClose={close} onSave={async (name) => { await updateDoc(id, { name }); close() }} />
       )}
       {sheet?.kind === 'page' && page && (
         <Sheet title={`Page ${at + 1}`} onClose={close}>
@@ -93,7 +93,7 @@ export default function Document() {
       {sheet?.kind === 'delete' && page && (
         <ConfirmSheet title={`Delete page ${at + 1}?`} action="Delete" onClose={close}
           text={pages.length === 1 ? 'This is the only page, so the whole scan will be deleted.' : 'This page will be gone for good.'}
-          onYes={async () => { close(); if (pages.length === 1) await deleteDoc(id); else await db.pages.delete(page.id) }} />
+          onYes={async () => { close(); if (pages.length === 1) await deleteDoc(id); else await deletePage(page) }} />
       )}
       <Notice onClose={() => setError('')}>{error}</Notice>
     </div>
@@ -147,16 +147,16 @@ function ExportSheet({ doc, pages, onClose }) {
     <Sheet title="Export" onClose={onClose}>
       <Field label="File name" value={name} onChange={setName} />
       <div className="flex flex-col gap-2.5">
-        {[['pdf', 'PDF', many ? 'All pages in one file' : 'Ready to print'], ['jpg', 'JPG', many ? 'One picture for each page' : 'A picture of the page']].map(([id, title, text]) => (
-          <button key={id} type="button" aria-pressed={format === id} onClick={() => setFormat(id)}
-            className={`flex min-h-17 items-center gap-3.5 rounded-2xl px-4 text-left ${format === id ? 'bg-tint ring-2 ring-accent' : 'ring-1 ring-line'}`}>
+        {[['pdf', 'PDF', many ? 'All pages in one file' : 'Ready to print'], ['jpg', 'JPG', many ? 'One picture for each page' : 'A picture of the page'], ['docx', 'Word', hasAi ? 'Text and tables you can edit' : 'Use Scan with AI first']].map(([id, title, text]) => (
+          <button key={id} type="button" disabled={id === 'docx' && !hasAi} aria-pressed={format === id} onClick={() => setFormat(id)}
+            className={`flex min-h-16 items-center gap-3.5 rounded-2xl px-4 text-left disabled:opacity-55 ${format === id ? 'bg-tint ring-2 ring-accent' : 'ring-1 ring-line'}`}>
             <strong className="w-12 text-base font-extrabold">{title}</strong>
             <span className="flex-1 text-sm text-muted">{text}</span>
             {format === id && <Icon name="check" width={2.6} className="text-accent" />}
           </button>
         ))}
       </div>
-      {hasAi && (
+      {hasAi && format !== 'docx' && (
         <div role="group" aria-label="Which pages" className="flex gap-1 rounded-2xl border border-line p-[5px]">
           {[[true, 'AI page'], [false, 'Original scan']].map(([v, text]) => (
             <button key={text} type="button" aria-pressed={useAi === v} onClick={() => setUseAi(v)}
@@ -164,6 +164,7 @@ function ExportSheet({ doc, pages, onClose }) {
           ))}
         </div>
       )}
+      {format === 'docx' && pages.some((p) => !p.ai) && <p className="text-sm leading-normal text-muted">Pages without an AI version go in as pictures.</p>}
       {useAi && format === 'pdf' && missing.length > 0 && (
         <p role="alert" className="text-sm font-semibold text-danger">These characters are not in the PDF fonts and show as “?”: {missing.slice(0, 12).join(' ')}. Use JPG or Original scan instead.</p>
       )}

@@ -26,6 +26,7 @@ const PATHS = {
   prev: 'M19 12H5M11 6l-6 6 6 6',
   next: 'M5 12h14M13 6l6 6-6 6',
   marker: 'M9 14l-3 3v3h4l2-3M9 14l8-10 4 3.500L13 17z',
+  up: 'M12 20V9M8 12.500L12 9l4 3.500M5 4h14',
   lock: 'M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2M8 11V8a4 4 0 0 1 8 0v3',
   alignleft: 'M4 6h16M4 12h10M4 18h13',
   aligncenter: 'M4 6h16M7 12h10M6 18h12',
@@ -79,14 +80,14 @@ export function Spinner({ size = 28 }) {
 
 // Shows a Blob from the database as a picture.
 export function useBlobUrl(blob) {
-  const [url, setUrl] = useState()
+  const [made, setMade] = useState({})
   useEffect(() => {
     if (!blob) return
-    const u = URL.createObjectURL(blob)
-    setUrl(u)
-    return () => URL.revokeObjectURL(u)
+    const url = URL.createObjectURL(blob)
+    setMade({ blob, url })
+    return () => URL.revokeObjectURL(url)
   }, [blob])
-  return url
+  return made.blob === blob ? made.url : undefined
 }
 export function BlobImage({ blob, ...rest }) {
   const url = useBlobUrl(blob)
