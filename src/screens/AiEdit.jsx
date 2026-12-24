@@ -35,6 +35,7 @@ function Editor({ page }) {
 
   useEffect(() => {
     const fit = () => {
+      if (!area.current) return
       const r = area.current.getBoundingClientRect()
       setWidth(Math.min(r.width - 24, 760))
     }

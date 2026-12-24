@@ -108,6 +108,7 @@ function Preview({ canvas, turn }) {
   const side = Math.abs(turn / 90) % 2 === 1
   useEffect(() => {
     const fit = () => {
+      if (!box.current) return
       const r = box.current.getBoundingClientRect()
       const k = Math.min(r.width / (side ? canvas.height : canvas.width), r.height / (side ? canvas.width : canvas.height))
       setSize({ w: canvas.width * k, h: canvas.height * k })

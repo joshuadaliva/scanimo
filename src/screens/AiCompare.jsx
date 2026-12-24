@@ -25,6 +25,7 @@ export default function AiCompare() {
   useEffect(() => {
     if (!ai) return
     const fit = () => {
+      if (!space.current) return
       const r = space.current.getBoundingClientRect()
       const k = Math.min(r.width / ai.W, r.height / ai.H)
       setSize({ w: ai.W * k, h: ai.H * k })

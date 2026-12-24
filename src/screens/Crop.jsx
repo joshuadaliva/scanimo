@@ -29,6 +29,7 @@ function Editor({ draft }) {
   // Fit the photo in the free space
   useEffect(() => {
     const fit = () => {
+      if (!area.current) return
       const w = area.current.clientWidth - PAD * 2
       const h = area.current.clientHeight - PAD * 2
       const k = Math.min(w / photo.width, h / photo.height)
