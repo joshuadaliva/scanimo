@@ -51,10 +51,10 @@ export const markChecked = (pageId, ai) =>
 // Changes to a scan. The date tells a backup which copy is newer.
 const touch = (docId, more) => db.docs.update(docId, { ...more, updatedAt: Date.now() })
 export const updateDoc = touch
-export const deletePage = (page) =>
+export const deletePages = (docId, ids) =>
   db.transaction('rw', db.docs, db.pages, async () => {
-    await db.pages.delete(page.id)
-    await touch(page.docId)
+    await db.pages.bulkDelete(ids)
+    await touch(docId)
   })
 
 export const reorderPages = (docId, ids) =>

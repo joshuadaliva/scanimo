@@ -2,9 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, saveAi } from '../db'
-import { FONTS, allText, bounds, plain } from '../ai/layout'
+import { FONTS, allText, bounds, fold, parse, plain } from '../ai/layout'
+import { useZoom } from '../zoom'
 import AiPage, { useFonts } from '../components/AiPage'
+import RichText from '../components/RichText'
+import { Colors, Panel, Repeat, SizeBox, Tool } from '../components/edit'
 import { Icon, IconButton, Notice, Spinner } from '../components/ui'
+
+const NAMES = { image: 'picture', line: 'line', box: 'box', text: 'text' }
+const RANK = { text: 0, image: 1, line: 2, box: 3 }
 
 export default function AiEdit() {
   const pageId = Number(useParams().pageId)
@@ -19,34 +25,41 @@ function Editor({ page }) {
   const first = useSearchParams()[0].get('item')
   const [past, setPast] = useState({ list: [page.ai.items], at: 0 }) // every version, for undo and redo
   const [pick, setPick] = useState(first)
-  const [zoom, setZoom] = useState(1)
-  const [shift, setShift] = useState(null) // { dx, dy } while dragging
-  const [width, setWidth] = useState(0)
+  const [live, setLive] = useState(null) // { item, guides } while something is dragged
+  const [open, setOpen] = useState(true) // the edit panel
+  const [colors, setColors] = useState(false)
+  const [wordStyle, setWordStyle] = useState(null) // styles of the highlighted words
   const [error, setError] = useState('')
   const last = useRef({ key: '', time: 0 })
-  const drag = useRef(null)
-  const area = useRef()
-  const svg = useRef()
-  const items = past.list[past.at]
-  const ready = useFonts(items)
+  const waiting = useRef(null) // changes not saved yet
+  const flushNow = useRef()
+  const rich = useRef()
   const { W, H } = page.ai
+  const items = past.list[past.at]
+  const fonts = useFonts(items)
   const item = items.find((t) => t.id === pick)
   const text = item?.type === 'text' ? item : null
 
+  // Saved a moment after the last change, and always before leaving, so nothing is lost.
+  const flush = async () => {
+    const w = waiting.current
+    if (!w) return
+    clearTimeout(w.timer)
+    waiting.current = null
+    try { await saveAi(page.id, { ...page.ai, items: w.list }, allText(w.list)) } catch { setError('Your change could not be saved. This phone may be out of space.') }
+  }
+  flushNow.current = flush
+  const save = (list) => {
+    clearTimeout(waiting.current?.timer)
+    waiting.current = { list, timer: setTimeout(() => flushNow.current(), 350) }
+  }
   useEffect(() => {
-    const fit = () => {
-      if (!area.current) return
-      const r = area.current.getBoundingClientRect()
-      setWidth(Math.min(r.width - 24, 760))
-    }
-    fit()
-    const o = new ResizeObserver(fit)
-    o.observe(area.current)
-    return () => o.disconnect()
-  }, [W, H])
+    const hide = () => { flushNow.current() }
+    document.addEventListener('visibilitychange', hide)
+    return () => { document.removeEventListener('visibilitychange', hide); hide() }
+  }, [])
+  const leave = async () => { await flush(); go(-1) }
 
-  // Every change is saved right away, so nothing is lost when the app closes.
-  const save = (list) => saveAi(page.id, { ...page.ai, items: list }, allText(list)).catch(() => setError('Your change could not be saved. This phone may be out of space.'))
   function commit(next, key) {
     const now = Date.now()
     // Typing in the same text counts as one step.
@@ -63,53 +76,50 @@ function Editor({ page }) {
     setPast({ ...past, at })
     save(past.list[at])
   }
-  const change = (part, key) => commit(items.map((t) => (t.id === pick ? { ...t, ...part } : t)), key)
+  const change = (part, key) => commit(items.map((t) => (t.id === pick ? { ...t, ...part } : t)), key && key + pick)
 
-  // Bring the picked text into view
+  const zoom = useZoom({ size: (b) => { const w = Math.max(0, Math.min(b.w - 24, 760)); return { w, h: (w * H) / W } }, pad: 12, grab, onTap: tap })
+  const unit = zoom.w / W || 1 // screen pixels for one point, at normal size
+  const px = 1 / (unit * zoom.k) // one screen pixel, in points
+
+  // Bring the picked text into view, also when the panel opens over it
   useEffect(() => {
-    if (!item || !ready || !width) return
+    if (!item || !fonts || !zoom.w) return
     const b = bounds(item)
-    const k = (width * zoom) / W
-    area.current.scrollTo({ left: (b.x + b.w / 2) * k - area.current.clientWidth / 2, top: (b.y + b.h / 2) * k - area.current.clientHeight / 2, behavior: 'smooth' })
-  }, [pick, zoom, ready, width > 0])
+    zoom.show({ x: b.x * unit, y: b.y * unit, w: b.w * unit, h: b.h * unit })
+  }, [pick, fonts > 0, zoom.w, zoom.box.h])
 
-  const toPage = (e) => {
-    const r = svg.current.getBoundingClientRect()
-    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H }
+  const covers = (t, p, slack) => { const b = bounds(t); return p.x > b.x - slack && p.x < b.x + b.w + slack && p.y > b.y - slack && p.y < b.y + b.h + slack }
+  function tap(at) {
+    if (!fonts) return
+    const p = { x: at.x / unit, y: at.y / unit }
+    const found = items.filter((t) => covers(t, p, 8 * px)).reverse().sort((a, b) => RANK[a.type] - RANK[b.type])
+    // Tapping again picks what lies under it, such as a signature under a name.
+    const i = found.findIndex((t) => t.id === pick)
+    setPick(found.length ? found[(i + 1) % found.length].id : null)
   }
-  const hit = (p) => {
-    const slack = 6
-    const found = items.filter((t) => { const b = bounds(t); return p.x > b.x - slack && p.x < b.x + b.w + slack && p.y > b.y - slack && p.y < b.y + b.h + slack })
-    return found.filter((t) => t.type === 'text').at(-1) || found.filter((t) => t.type !== 'box').at(-1) || found.at(-1)
-  }
-  const down = (e) => {
-    const p = toPage(e)
-    // Only something already picked can be dragged, so a scroll never moves text by accident.
-    if (item && hit(p)?.id === pick) {
-      e.currentTarget.setPointerCapture(e.pointerId)
-      drag.current = { p, moved: false }
+
+  // One finger on the picked item or its handles moves it. Anywhere else moves the page.
+  function grab(e) {
+    if (!item || !fonts) return null
+    const grip = e.target.closest('[data-grip]')?.dataset.grip
+    const at = zoom.inside(e)
+    // An item bigger than the view, when zoomed in, only moves by its handle. Otherwise the page could not be moved.
+    const inView = zoom.x + b.x / px > -4 && zoom.y + b.y / px > -4 && right < zoom.box.w + 4 && bottom < zoom.box.h + 4
+    if (!grip && !(inView && covers(item, { x: at.x / unit, y: at.y / unit }, 10 * px))) return null
+    let result = null
+    return {
+      move({ dx, dy }) {
+        const d = { dx: dx * px, dy: dy * px }
+        result = grip === 'size' ? { item: resized(item, d), guides: [] } : snapped(item, d, items, W, 6 * px)
+        setLive(result)
+      },
+      end(done) {
+        setLive(null)
+        if (done && result) commit(items.map((t) => (t.id === pick ? result.item : t)))
+      },
     }
   }
-  const moveTo = (e) => {
-    if (!drag.current) return
-    const p = toPage(e)
-    const dx = p.x - drag.current.p.x
-    const dy = p.y - drag.current.p.y
-    if (!drag.current.moved && Math.hypot(dx, dy) * ((width * zoom) / W) < 5) return
-    drag.current.moved = true
-    setShift({ dx, dy })
-  }
-  const up = () => {
-    const d = drag.current
-    drag.current = null
-    if (d?.moved && shift) commit(items.map((t) => (t.id === pick ? moved(t, shift) : t)))
-    if (d?.moved) {
-      last.current.dragged = true // the click that follows a drag is not a tap
-      setTimeout(() => { last.current.dragged = false }, 0)
-    }
-    setShift(null)
-  }
-  const tap = (e) => { if (!last.current.dragged) setPick(hit(toPage(e))?.id || null) }
 
   function align(a) {
     // A single line lines up with its table cell, or with the page's text margins.
@@ -123,58 +133,82 @@ function Editor({ page }) {
     change({ align: a, ...place })
   }
   const remove = () => { commit(items.filter((t) => t.id !== pick)); setPick(null) }
-  const size = (d) => {
-    const s = Math.min(120, Math.max(4, text.size + d))
-    change({ size: s, lh: (text.lh * s) / text.size }, `size${pick}`)
+  const setSize = (n, key) => {
+    const s = Math.min(120, Math.max(4, Math.round(n * 2) / 2))
+    change({ size: s, lh: (text.lh * s) / text.size }, key)
+  }
+  const nudge = (dx, dy) => change(moved(item, { dx, dy }), 'nudge')
+  const write = (part, key) => change({ ...part, unsure: (text.unsure || []).filter((w) => plain(part.text).includes(w)) }, key)
+  // Highlighted words only, or the whole text when nothing is highlighted
+  const style = (name) => {
+    if (rich.current?.style(name)) return
+    const on = !text[name]
+    write(fold(parse(text).map((l) => l.map((r) => ({ ...r, [name]: on })))))
+  }
+  const keys = (e) => {
+    zoom.area.onKeyDown(e)
+    if (e.target !== e.currentTarget || !item) return
+    const d = { ArrowLeft: [-0.5, 0], ArrowRight: [0.5, 0], ArrowUp: [0, -0.5], ArrowDown: [0, 0.5] }[e.key]
+    if (d) { e.preventDefault(); nudge(...d) }
+    if (e.key === 'Delete') remove()
   }
 
-  const shown = shift ? items.map((t) => (t.id === pick ? moved(t, shift) : t)) : items
-  const now = shown.find((t) => t.id === pick)
-  const b = now && ready && bounds(now)
-  const line = W / Math.max(1, width * zoom) // one screen pixel in page units
-
-  const tool = (label, on, onClick, child) => (
-    <button key={label} type="button" aria-label={label} title={label} aria-pressed={on} onClick={onClick}
-      className={`flex h-11 flex-1 items-center justify-center rounded-xl text-[17px] font-bold ${on ? 'bg-tint text-accent' : 'bg-ground'}`}>{child}</button>
-  )
+  const shown = live ? items.map((t) => (t.id === pick ? live.item : t)) : items
+  const now = live?.item || item
+  const b = now && fonts > 0 && bounds(now)
+  const right = b && zoom.x + (b.x + b.w) / px
+  const bottom = b && zoom.y + (b.y + b.h) / px
+  const reach = (v, room) => Math.min(room - 26, Math.max(26, v)) - 24 // handles stay reachable at the edge
+  const styles = wordStyle || text || {}
+  const title = text ? plain(text.text).replace(/\s+/g, ' ') : item ? NAMES[item.type].replace(/^./, (c) => c.toUpperCase()) : 'Tap a text to edit it'
 
   return (
-    <div className="flex h-dvh flex-col">
+    <div className="flex h-dvh touch-pan-x touch-pan-y flex-col overflow-hidden">
       <header className="safe-top flex shrink-0 items-center px-3 pb-2">
-        <IconButton icon="back" label="Back" onClick={() => go(-1)} />
+        <IconButton icon="back" label="Back" onClick={leave} />
         <h1 className="flex-1 truncate pl-1 text-lg font-bold">Edit page</h1>
-        <IconButton icon="zoom" label={zoom > 1 ? 'Zoom out' : 'Zoom in'} aria-pressed={zoom > 1} className={zoom > 1 ? 'bg-tint text-accent' : ''} onClick={() => setZoom(zoom > 1 ? 1 : 2)} />
         <IconButton icon="left" label="Undo" disabled={!past.at} onClick={() => step(-1)} />
         <IconButton icon="right" label="Redo" disabled={past.at >= past.list.length - 1} onClick={() => step(1)} />
-        <button type="button" onClick={() => go(-1)} className="ml-1.5 h-11 rounded-[14px] bg-pen px-4.5 text-[15px] font-bold text-white">Done</button>
+        <button type="button" onClick={leave} className="ml-1.5 h-11 rounded-[14px] bg-pen px-4.5 text-[15px] font-bold text-white">Done</button>
       </header>
-      <div ref={area} className="min-h-0 flex-1 overflow-auto bg-mat p-3">
-        {!ready ? <div className="flex h-full items-center justify-center"><Spinner /></div> : (
-          <div ref={svg} className="mx-auto bg-white shadow-[0_8px_28px_rgba(18,25,43,0.14)]" style={{ width: width * zoom, height: (width * zoom * H) / W }}
-            onPointerDown={down} onPointerMove={moveTo} onPointerUp={up} onPointerCancel={() => { drag.current = null; setShift(null) }} onClick={tap}>
-            <AiPage ai={{ ...page.ai, items: shown }} role="img" aria-label="AI page. Tap a text to edit it.">
-              {b && <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="transparent" stroke="#2340E0" strokeWidth={line * 2} style={{ touchAction: 'none', cursor: 'move' }} />}
-            </AiPage>
-          </div>
+
+      <div {...zoom.area} onKeyDown={keys} aria-label="Page. Tap a text to edit it. Pinch to zoom." className="relative min-h-0 flex-1 overflow-hidden bg-mat select-none">
+        {!fonts ? <div className="flex h-full items-center justify-center"><Spinner /></div> : (
+          <>
+            <div {...zoom.content} className="bg-white shadow-[0_8px_28px_rgba(18,25,43,0.14)]">
+              <AiPage ai={{ ...page.ai, items: shown }} stamp={fonts} role="img" aria-label="AI page">
+                {live?.guides.map((g, i) => (
+                  <line key={i} x1={g.x ?? 0} x2={g.x ?? W} y1={g.y ?? 0} y2={g.y ?? H} stroke="#E0218A" strokeWidth={1.5 * px} strokeDasharray={`${6 * px} ${4 * px}`} />
+                ))}
+                {b && <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="none" stroke="#2340E0" strokeWidth={2 * px} />}
+              </AiPage>
+            </div>
+            {b && (
+              <span data-grip="move" title="Drag to move" className="absolute flex size-12 cursor-move items-center justify-center"
+                style={{ left: reach(zoom.x + (b.x + b.w / 2) / px, zoom.box.w), top: reach(bottom + 24, zoom.box.h) }}>
+                <span className="flex size-9 items-center justify-center rounded-full border-2 border-white bg-pen text-white shadow-lg"><Icon name="move" size={18} /></span>
+              </span>
+            )}
+            {b && (now.type === 'image' || now.type === 'box') && (
+              <span data-grip="size" title="Drag to resize" className="absolute flex size-12 cursor-nwse-resize items-center justify-center" style={{ left: reach(right, zoom.box.w), top: reach(bottom, zoom.box.h) }}>
+                <span className="size-5 rounded-full border-4 border-pen bg-white shadow" />
+              </span>
+            )}
+          </>
         )}
       </div>
-      <div className="safe-bottom shrink-0 rounded-t-[28px] bg-surface px-4 pt-4">
-        <div className="mx-auto flex max-w-xl flex-col gap-2.5">
-          {!item && <p className="py-3 text-center text-[15px] text-muted">Tap a text to edit it. Drag a picked text to move it.</p>}
-          {item && !text && (
-            <button type="button" onClick={remove} className="flex h-13 items-center justify-center gap-2 rounded-xl font-bold text-danger">
-              <Icon name="trash" />Delete this {item.type === 'image' ? 'picture' : item.type}
-            </button>
-          )}
-          {text && (
-            <>
-              <div className="flex items-start gap-2">
-                <textarea aria-label="Text" value={text.text} rows={Math.min(4, text.text.split('\n').length)} spellCheck={false}
-                  onChange={(e) => { const v = e.target.value; change({ text: v, unsure: (text.unsure || []).filter((w) => plain(v).includes(w)) }, `text${pick}`) }}
-                  className="min-h-12 min-w-0 flex-1 resize-none rounded-xl border border-edge bg-surface px-3.5 py-2.5 text-base leading-snug font-medium" />
-                <IconButton icon="trash" label="Delete text" className="text-danger" onClick={remove} />
-              </div>
-              {/<[biu]>/.test(text.text) && <p className="text-[13px] text-muted">Words inside {'<b> </b>'} are bold, {'<i> </i>'} italic, {'<u> </u>'} underlined.</p>}
+
+      <Panel open={open} setOpen={setOpen} title={title}>
+        {!item && <p className="py-3 text-center text-[15px] text-muted">Tap a text to edit it. Pinch the page to zoom.</p>}
+        {item && (
+          <>
+            <div className="flex items-start gap-2">
+              {text
+                ? <RichText api={rich} item={text} onChange={(part) => write(part, 'text')} onStyle={setWordStyle} />
+                : <p className="flex min-h-12 flex-1 items-center text-[15px] font-semibold">{item.type === 'line' ? 'Line' : `Drag the white dot to resize this ${NAMES[item.type]}`}</p>}
+              <IconButton icon="trash" label={`Delete ${NAMES[item.type]}`} className="text-danger" onClick={remove} />
+            </div>
+            {text && (
               <div className="flex gap-2">
                 <label className="relative min-w-0 flex-1">
                   <span className="sr-only">Font</span>
@@ -183,22 +217,37 @@ function Editor({ page }) {
                   </select>
                   <Icon name="chevron" size={18} className="pointer-events-none absolute top-3.75 right-2.5 text-muted" />
                 </label>
-                <div className="flex shrink-0 items-center rounded-xl border border-edge">
-                  <button type="button" aria-label="Smaller text" onClick={() => size(-0.5)} className="h-11 w-11 text-xl font-semibold">−</button>
-                  <span className="min-w-8 text-center text-[15px] font-bold tabular-nums">{text.size}</span>
-                  <button type="button" aria-label="Bigger text" onClick={() => size(0.5)} className="h-11 w-11 text-xl font-semibold">+</button>
+                <div className="flex shrink-0 items-center rounded-xl border border-edge focus-within:border-accent">
+                  <Repeat label="Smaller text" className="h-11 w-11 text-xl font-semibold" onPress={() => setSize(text.size - 0.5, 'size')}>−</Repeat>
+                  <SizeBox key={pick} value={text.size} onSet={setSize} />
+                  <Repeat label="Bigger text" className="h-11 w-11 text-xl font-semibold" onPress={() => setSize(text.size + 0.5, 'size')}>+</Repeat>
                 </div>
               </div>
+            )}
+            {item.type !== 'image' && (
               <div className="flex gap-1.5">
-                {tool('Bold', text.bold, () => change({ bold: !text.bold }), 'B')}
-                {tool('Italic', text.italic, () => change({ italic: !text.italic }), <i>I</i>)}
-                {tool('Underline', text.underline, () => change({ underline: !text.underline }), <u>U</u>)}
-                {['left', 'center', 'right'].map((a) => tool(`Align ${a}`, text.align === a, () => align(a), <Icon name={`align${a}`} />))}
+                <Tool label="Color" on={colors} onClick={() => setColors(!colors)}>
+                  <span className="size-6 rounded-full border-2 border-white shadow-[0_0_0_1px_var(--edge)]" style={{ background: item.type === 'box' ? item.fill || item.stroke : item.color }} />
+                </Tool>
+                {text && (
+                  <>
+                    <Tool label="Bold" on={styles.bold} onClick={() => style('bold')}>B</Tool>
+                    <Tool label="Italic" on={styles.italic} onClick={() => style('italic')}><i>I</i></Tool>
+                    <Tool label="Underline" on={styles.underline} onClick={() => style('underline')}><u>U</u></Tool>
+                    {['left', 'center', 'right'].map((a) => <Tool key={a} label={`Align ${a}`} on={text.align === a} onClick={() => align(a)}><Icon name={`align${a}`} /></Tool>)}
+                  </>
+                )}
               </div>
-            </>
-          )}
-        </div>
-      </div>
+            )}
+            {colors && item.type !== 'image' && <Colors item={item} items={items} onChange={change} />}
+            <div className="flex gap-1.5">
+              {[['prev', 'left', -0.5, 0], ['up1', 'up', 0, -0.5], ['down1', 'down', 0, 0.5], ['next', 'right', 0.5, 0]].map(([icon, name, x, y]) => (
+                <Repeat key={name} label={`Move ${name} a little`} className="flex h-11 flex-1 items-center justify-center rounded-xl bg-ground" onPress={() => nudge(x, y)}><Icon name={icon} size={20} /></Repeat>
+              ))}
+            </div>
+          </>
+        )}
+      </Panel>
       <Notice onClose={() => setError('')}>{error}</Notice>
     </div>
   )
@@ -208,4 +257,36 @@ function moved(t, { dx, dy }) {
   if (t.type === 'line') return { ...t, x1: t.x1 + dx, x2: t.x2 + dx, y1: t.y1 + dy, y2: t.y2 + dy }
   if (t.type === 'text') return { ...t, x: t.x + dx, base: t.base + dy, cell: undefined }
   return { ...t, x: t.x + dx, y: t.y + dy }
+}
+// Pictures keep their shape, boxes are free.
+function resized(t, { dx, dy }) {
+  if (t.type === 'box') return { ...t, w: Math.max(6, t.w + dx), h: Math.max(6, t.h + dy) }
+  const k = Math.max(10 / Math.min(t.w, t.h), ((t.w + dx) * t.w + (t.h + dy) * t.h) / (t.w * t.w + t.h * t.h))
+  return { ...t, w: t.w * k, h: t.h * k }
+}
+
+// The places where things usually line up: left, center, right, and the line the letters stand on.
+function edges(t) {
+  const b = bounds(t)
+  const p = t.type === 'text' || t.type === 'line' ? 3 : 0
+  return { x: [b.x + p, b.x + b.w / 2, b.x + b.w - p], y: t.type === 'text' ? [t.base] : [b.y + p, b.y + b.h - p] }
+}
+function snapped(t, d, items, W, near) {
+  const me = edges(moved(t, d))
+  const best = { x: null, y: null }
+  const check = (axis, mine, other) => {
+    const off = other - mine
+    if (Math.abs(off) < near && (!best[axis] || Math.abs(off) < Math.abs(best[axis].off))) best[axis] = { off, at: other }
+  }
+  check('x', me.x[1], W / 2)
+  for (const o of items) {
+    if (o.id === t.id) continue
+    const e = edges(o)
+    e.x.forEach((v, i) => check('x', me.x[i], v))
+    for (const v of e.y) for (const m of me.y) check('y', m, v)
+  }
+  return {
+    item: moved(t, { dx: d.dx + (best.x?.off || 0), dy: d.dy + (best.y?.off || 0) }),
+    guides: [best.x && { x: best.x.at }, best.y && { y: best.y.at }].filter(Boolean),
+  }
 }

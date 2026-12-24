@@ -28,6 +28,8 @@ export default function Camera() {
   const [auto, setAuto] = useState(true)
   const [many, setMany] = useState(!!docId && !pageId)
   const [torch, setTorch] = useState(null) // null = this phone can't
+  const [zoom, setZoom] = useState(null) // { min, max, now }, null = this phone can't
+  const pinch = useRef({ at: new Map(), want: null })
   const [saving, setSaving] = useState(0)
   const [flash, setFlash] = useState(0)
   const [error, setError] = useState('')
@@ -55,7 +57,10 @@ export default function Camera() {
         if (off) return stream.getTracks().forEach((t) => t.stop())
         video.current.srcObject = stream
         await video.current.play().catch(() => {})
-        if (stream.getVideoTracks()[0].getCapabilities?.().torch) setTorch(false)
+        const track = stream.getVideoTracks()[0]
+        const can = track.getCapabilities?.() || {}
+        if (can.torch) setTorch(false)
+        if (can.zoom?.max > can.zoom?.min) setZoom({ min: can.zoom.min, max: Math.min(can.zoom.max, can.zoom.min * 8), now: track.getSettings().zoom || can.zoom.min })
         setState('on')
       } catch (e) {
         if (off) return
@@ -158,12 +163,44 @@ export default function Camera() {
     } catch { setTorch(null) }
   }
 
+  // Pinch to zoom the camera. Only the newest wish is sent, because cameras answer slowly.
+  async function zoomTo(n) {
+    const v = Math.min(zoom.max, Math.max(zoom.min, n))
+    setZoom((z) => ({ ...z, now: v }))
+    const p = pinch.current
+    const busy = p.want !== null
+    p.want = v
+    if (busy) return
+    while (p.want !== null) {
+      const next = p.want
+      try { await video.current.srcObject.getVideoTracks()[0].applyConstraints({ advanced: [{ zoom: next }] }) } catch { /* keep the last zoom */ }
+      if (p.want === next) p.want = null
+    }
+  }
+  const spread = () => { const [a, b] = [...pinch.current.at.values()]; return Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) }
+  const fingers = zoom && {
+    onPointerDown: (e) => {
+      const p = pinch.current
+      if (e.isPrimary) p.at.clear()
+      p.at.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (p.at.size === 2) p.from = { d: spread(), zoom: zoom.now }
+    },
+    onPointerMove: (e) => {
+      const p = pinch.current
+      if (!p.at.has(e.pointerId)) return
+      p.at.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (p.at.size === 2) zoomTo((p.from.zoom * spread()) / p.from.d)
+    },
+    onPointerUp: (e) => pinch.current.at.delete(e.pointerId),
+    onPointerCancel: (e) => pinch.current.at.delete(e.pointerId),
+  }
+
   const count = pages.length + saving
   const leave = () => (docId ? go(`/doc/${docId}`) : go('/'))
   const hint = !quad ? 'Point at a paper' : !auto ? 'Page found' : live.current.taken ? 'Saved. Show the next page' : 'Page found. Hold still…'
 
   return (
-    <div className="flex h-dvh flex-col bg-night text-white">
+    <div className="flex h-dvh touch-pan-x touch-pan-y flex-col bg-night text-white">
       <header className="safe-top flex shrink-0 items-center justify-between px-3 pb-3">
         <IconButton icon="x" label="Close camera" onClick={leave} />
         <button type="button" aria-pressed={auto} onClick={() => setAuto(!auto)}
@@ -173,7 +210,7 @@ export default function Camera() {
         )}
       </header>
 
-      <div ref={box} className="relative min-h-0 flex-1 overflow-hidden bg-black">
+      <div ref={box} {...fingers} className="relative min-h-0 flex-1 touch-none overflow-hidden bg-black">
         <video ref={video} playsInline muted className="absolute inset-0 size-full object-cover" />
         {quad && (
           <svg aria-hidden="true" className="absolute inset-0 size-full">
@@ -181,6 +218,9 @@ export default function Camera() {
           </svg>
         )}
         {flash > 0 && <div key={flash} className="blink pointer-events-none absolute inset-0 bg-white opacity-0" />}
+        {zoom && zoom.now > zoom.min * 1.02 && (
+          <button type="button" aria-label="Reset camera zoom" onClick={() => zoomTo(zoom.min)} className="absolute top-3 left-1/2 h-11 -translate-x-1/2 rounded-xl bg-night2/85 px-4 text-[15px] font-bold tabular-nums">{(zoom.now / zoom.min).toFixed(1)}×</button>
+        )}
         {state === 'starting' && <div className="absolute inset-0 flex items-center justify-center"><Spinner /></div>}
         {state === 'error' && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 bg-night p-8 text-center">

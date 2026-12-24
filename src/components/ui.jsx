@@ -26,6 +26,10 @@ const PATHS = {
   prev: 'M19 12H5M11 6l-6 6 6 6',
   next: 'M5 12h14M13 6l6 6-6 6',
   marker: 'M9 14l-3 3v3h4l2-3M9 14l8-10 4 3.500L13 17z',
+  up1: 'M12 19V5M6 11l6-6 6 6',
+  down1: 'M12 5v14M6 13l6 6 6-6',
+  move: 'M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3',
+  select: 'M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M8 12.500l3 3 5-6',
   up: 'M12 20V9M8 12.500L12 9l4 3.500M5 4h14',
   lock: 'M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2M8 11V8a4 4 0 0 1 8 0v3',
   alignleft: 'M4 6h16M4 12h10M4 18h13',
@@ -63,7 +67,7 @@ const LOOKS = {
 export function Button({ icon, look = 'primary', busy, className = '', children, ...rest }) {
   return (
     <button type="button" disabled={busy || rest.disabled} {...rest}
-      className={`flex h-14 items-center justify-center gap-2.5 rounded-2xl px-4 text-base font-bold whitespace-nowrap disabled:opacity-60 ${LOOKS[look]} ${className}`}>
+      className={`flex h-14 items-center justify-center rounded-2xl font-bold whitespace-nowrap disabled:opacity-60 ${LOOKS[look]} ${/(^| )px-/.test(className) ? '' : 'gap-2.5 px-4 text-base'} ${className}`}>
       {busy ? <Spinner size={20} /> : icon && <Icon name={icon} size={20} />}
       <span>{children}</span>
     </button>

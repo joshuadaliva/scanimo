@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { GUESS, WHOLE, detect, validCorners } from '../cv'
 import { getDraft } from '../draft'
+import { contain, useZoom } from '../zoom'
 import { Button, Icon, Notice, TopBar } from '../components/ui'
 
 const NAMES = ['Top left', 'Top right', 'Bottom right', 'Bottom left']
@@ -16,48 +17,34 @@ export default function Crop() {
 
 function Editor({ draft }) {
   const go = useNavigate()
-  const area = useRef()
   const view = useRef()
   const loupe = useRef()
-  const [size, setSize] = useState(null) // { w, h } of the photo on screen
   const [corners, setCorners] = useState(draft.corners)
   const [drag, setDrag] = useState(null) // { point } while a finger is down
   const [note, setNote] = useState(draft.found ? '' : 'No paper edges found. Drag the corners to the page.')
-  const start = useRef()
   const { photo } = draft
 
-  // Fit the photo in the free space
-  useEffect(() => {
-    const fit = () => {
-      if (!area.current) return
-      const w = area.current.clientWidth - PAD * 2
-      const h = area.current.clientHeight - PAD * 2
-      const k = Math.min(w / photo.width, h / photo.height)
-      setSize({ w: photo.width * k, h: photo.height * k })
-    }
-    fit()
-    const o = new ResizeObserver(fit)
-    o.observe(area.current)
-    return () => o.disconnect()
-  }, [photo])
+  const zoom = useZoom({ size: contain(photo.width, photo.height, PAD), pad: PAD, grab })
+  const size = zoom.w > 0 ? { w: zoom.w, h: zoom.h } : null // the photo on screen, not zoomed
 
   useEffect(() => {
     if (!size) return
     const c = view.current
-    const dpr = Math.min(2, devicePixelRatio || 1)
+    // Drawn bigger than shown, so it stays sharp when zoomed in
+    const dpr = Math.min(photo.width / size.w, 2.5 * Math.min(2, devicePixelRatio || 1))
     c.width = size.w * dpr
     c.height = size.h * dpr
     const ctx = c.getContext('2d')
     ctx.imageSmoothingQuality = 'high'
     ctx.drawImage(photo, 0, 0, c.width, c.height)
-  }, [size, photo])
+  }, [zoom.w, zoom.h, photo])
 
   // Zoom circle
   useEffect(() => {
     if (!drag || !loupe.current) return
     const c = loupe.current
     const ctx = c.getContext('2d')
-    const span = photo.width * (52 / size.w)
+    const span = photo.width * (52 / size.w / zoom.k)
     const p = drag.point
     ctx.fillStyle = '#0C111D'
     ctx.fillRect(0, 0, 208, 208)
@@ -72,7 +59,7 @@ function Editor({ draft }) {
     ctx.strokeStyle = '#7F95FF'
     ctx.stroke()
     ctx.restore()
-  }, [drag, corners, photo, size])
+  }, [drag, corners, photo, zoom.w, zoom.k])
 
   // which = list of corners that move together (one corner, or two for a side)
   const move = (which, dx, dy, from) => {
@@ -84,31 +71,34 @@ function Editor({ draft }) {
   }
   const middle = (c, which) => ({ x: which.reduce((s, i) => s + c[i].x, 0) / which.length, y: which.reduce((s, i) => s + c[i].y, 0) / which.length })
 
+  // A corner or side under the finger is dragged. Elsewhere the photo moves, when zoomed in.
+  function grab(e) {
+    const which = e.target.closest('[data-grip]')?.dataset.grip.split(',').map(Number)
+    if (!which) return null
+    const from = corners
+    setDrag({ point: middle(from, which) })
+    setNote('')
+    return {
+      move({ dx, dy }) {
+        const next = move(which, dx / zoom.k / size.w, dy / zoom.k / size.h, from)
+        setCorners(next)
+        setDrag({ point: middle(next, which) })
+      },
+      end(done) { setDrag(null); if (!done) setCorners(from) },
+    }
+  }
   const grip = (which, label) => ({
     type: 'button',
+    'data-grip': which.join(),
     'aria-label': `${label}. Drag it, or use the arrow keys.`,
-    style: { left: middle(corners, which).x * size.w - 22, top: middle(corners, which).y * size.h - 22 },
-    onPointerDown: (e) => {
-      e.currentTarget.setPointerCapture(e.pointerId)
-      start.current = { x: e.clientX, y: e.clientY, corners }
-      setDrag({ point: middle(corners, which) })
-      setNote('')
-    },
-    onPointerMove: (e) => {
-      if (!start.current) return
-      const next = move(which, (e.clientX - start.current.x) / size.w, (e.clientY - start.current.y) / size.h, start.current.corners)
-      setCorners(next)
-      setDrag({ point: middle(next, which) })
-    },
-    onPointerUp: () => { start.current = null; setDrag(null) },
-    onPointerCancel: () => { start.current = null; setDrag(null) },
+    style: { left: middle(corners, which).x * size.w - 22, top: middle(corners, which).y * size.h - 22, transform: `scale(${1 / zoom.k})` },
     onKeyDown: (e) => {
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
       if (!d) return
       e.preventDefault()
       setCorners(move(which, d[0] * 0.004, d[1] * 0.004, corners))
     },
-    className: 'absolute flex size-11 touch-none items-center justify-center rounded-full',
+    className: 'absolute flex size-11 items-center justify-center rounded-full',
   })
 
   async function findEdges() {
@@ -137,15 +127,15 @@ function Editor({ draft }) {
   const points = size && corners.map((p) => `${p.x * size.w},${p.y * size.h}`).join(' ')
 
   return (
-    <div className="flex h-dvh flex-col bg-night text-white">
+    <div className="flex h-dvh touch-pan-x touch-pan-y flex-col bg-night text-white">
       <TopBar title="Adjust corners" onBack={() => go(-1)} />
-      <div ref={area} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#05080f] select-none">
+      <div {...zoom.area} aria-label="Photo. Pinch to zoom." className="relative min-h-0 flex-1 overflow-hidden bg-[#05080f] select-none">
         {size && (
-          <div className="relative" style={{ width: size.w, height: size.h }}>
+          <div {...zoom.content}>
             <canvas ref={view} className="absolute inset-0 size-full" />
             <svg aria-hidden="true" className="absolute inset-0 size-full overflow-visible">
               <path fillRule="evenodd" fill="rgba(5,8,15,.5)" d={`M0 0H${size.w}V${size.h}H0ZM${points.replaceAll(' ', 'L')}Z`} />
-              <polygon points={points} fill="none" stroke="#7F95FF" strokeWidth="3" strokeLinejoin="round" />
+              <polygon points={points} fill="none" stroke="#7F95FF" strokeWidth="3" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
             </svg>
             {SIDES.map((s, i) => {
               const j = (i + 1) % 4

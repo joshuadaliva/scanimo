@@ -16,7 +16,8 @@ function Toggle({ title, text, on, onChange }) {
 
 export default function AiSetup() {
   const id = Number(useParams().id)
-  const only = Number(useSearchParams()[0].get('page')) || 0 // redo one page
+  const q = useSearchParams()[0]
+  const only = (q.get('pages') || q.get('page') || '').split(',').map(Number).filter(Boolean) // chosen pages
   const go = useNavigate()
   const data = useLiveQuery(async () => ({ doc: await db.docs.get(id), pages: await pagesOf(id) }), [id])
   const [paper, setPaper] = useState(getPaper)
@@ -27,10 +28,10 @@ export default function AiSetup() {
   if (!data.doc || !data.pages.length) return <Navigate to="/" replace />
 
   const fresh = data.pages.filter((p) => !p.ai)
-  const chosen = only ? data.pages.filter((p) => p.id === only) : fresh.length ? fresh : data.pages
+  const chosen = only.length ? data.pages.filter((p) => only.includes(p.id)) : fresh.length ? fresh : data.pages
   const redo = chosen.some((p) => p.ai)
   const n = chosen.length
-  const what = only ? `page ${data.pages.findIndex((p) => p.id === only) + 1}` : `${n} ${n === 1 ? 'page' : 'pages'}`
+  const what = only.length && n === 1 ? `page ${data.pages.indexOf(chosen[0]) + 1}` : `${n} ${n === 1 ? 'page' : 'pages'}`
   const start = () => {
     const q = new URLSearchParams({ paper, fonts: fonts ? 1 : 0, images: images ? 1 : 0, pages: chosen.map((p) => p.id).join() })
     go(`/ai/${id}/run?${q}`, { replace: true })
@@ -61,7 +62,7 @@ export default function AiSetup() {
       <div className="safe-bottom sticky bottom-0 bg-ground px-5 pt-3">
         {getKey()
           ? <Button look="marker" icon="marker" className="mx-auto w-full max-w-xl" onClick={start}>{`${redo ? 'Redo' : 'Scan'} ${what} with AI`}</Button>
-          : <Button className="mx-auto w-full max-w-xl" onClick={() => go(`/settings?from=${encodeURIComponent(`/ai/${id}${only ? `?page=${only}` : ''}`)}`)}>Add your Gemini key first</Button>}
+          : <Button className="mx-auto w-full max-w-xl" onClick={() => go(`/settings?from=${encodeURIComponent(`/ai/${id}${only.length ? `?pages=${only.join()}` : ''}`)}`)}>Add your Gemini key first</Button>}
       </div>
     </div>
   )

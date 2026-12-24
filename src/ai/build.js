@@ -133,7 +133,8 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
       unsure: (Array.isArray(t.unsure) ? t.unsure : []).map(clean).filter((w) => w && plain(text).includes(w)),
     })
   }
-  if (!texts.length && !reply.images?.length) throw new AiError('No text was found on this page.', 'model')
+  if (!texts.length && !reply.images?.length) throw new AiError('No text was found on this page.', 'empty')
+  if (!texts.length) keepImages = true // only pictures: without them the page would be empty
   await loadFonts(texts)
 
   for (const t of texts) {
@@ -197,6 +198,11 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
   if (keepImages && reply.images?.length) {
     const scan = await readPhoto(page.result)
     const whitePaper = page.filter === 'original' ? await applyFilter(scan, 'magic') : scan
+    // Printed words and lines, in pixels of a cut that starts at x, y. They are rebuilt as real text already.
+    const printed = (c, x, y) => [...reply.texts, ...(reply.lines || [])].map((t) => t.box_2d).filter((b) => b?.length === 4).map(([a, b, d, e]) => {
+      const [y0, y1, x0, x1] = [Math.min(a, d) - 5, Math.max(a, d) + 5, Math.min(b, e) - 5, Math.max(b, e) + 5]
+      return { x0: (x0 / 1000) * c.width - x, x1: (x1 / 1000) * c.width - x, y0: (y0 / 1000) * c.height - y, y1: (y1 / 1000) * c.height - y }
+    })
     for (const m of reply.images) {
       const b = m.box_2d
       if (!Array.isArray(b) || b.length < 4) continue
@@ -208,9 +214,40 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
       if (sw < 8 || sh < 8) continue
       const cut = newCanvas(sw, sh)
       cut.getContext('2d').drawImage(m.kind === 'photo' ? scan : whitePaper, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height, sw, sh, 0, 0, cut.width, cut.height)
+      if (['signature', 'stamp', 'handwriting'].includes(m.kind)) cleanInk(cut, printed(scan, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height))
       pictures.push({ id: id(), type: 'image', kind: m.kind, ...r, blob: await toBlob(cut, 0.92) })
     }
   }
 
   return { paper, W, H, map, model, checked: false, tables, items: [...under, ...pictures, ...rules, ...texts] }
+}
+
+// Removes printed letters from under a colored signature, so the name does not show twice.
+// Ink with color (blue, red, green) stays. A black signature cannot be told apart from print, so it is left alone.
+function cleanInk(canvas, areas) {
+  const g = canvas.getContext('2d', { willReadFrequently: true })
+  const img = g.getImageData(0, 0, canvas.width, canvas.height)
+  const d = img.data
+  const isColored = (i) => {
+    const hi = Math.max(d[i], d[i + 1], d[i + 2])
+    const lo = Math.min(d[i], d[i + 1], d[i + 2])
+    return (hi - lo) / (256 - lo) > 0.28
+  }
+  let ink = 0
+  let colored = 0
+  for (let i = 0; i < d.length; i += 4) {
+    if (Math.min(d[i], d[i + 1], d[i + 2]) > 150) continue
+    ink++
+    if (isColored(i)) colored++
+  }
+  if (!ink || colored / ink < 0.12) return
+  for (const a of areas) {
+    for (let y = Math.max(0, Math.floor(a.y0)); y < Math.min(canvas.height, a.y1); y++) {
+      for (let x = Math.max(0, Math.floor(a.x0)); x < Math.min(canvas.width, a.x1); x++) {
+        const i = (y * canvas.width + x) * 4
+        if (!isColored(i)) d[i] = d[i + 1] = d[i + 2] = 255
+      }
+    }
+  }
+  g.putImageData(img, 0, 0)
 }

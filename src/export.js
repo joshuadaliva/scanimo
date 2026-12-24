@@ -49,7 +49,7 @@ export async function makePdf(pages) {
 export const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'Scan'
 
 // Gives { files, missing }. missing = characters the PDF fonts don't have.
-export async function makeFiles(pages, format, name, useAi) {
+export async function makeFiles(pages, format, name, useAi, scanName = name) {
   const base = safeName(name)
   if (format === 'docx') {
     const { aiDocx } = await import('./ai/docx')
@@ -62,10 +62,10 @@ export async function makeFiles(pages, format, name, useAi) {
       const { blob, missing } = await aiPdf(pages)
       return { files: [new File([blob], `${base}.pdf`, { type: 'application/pdf' })], missing }
     }
-    pages = await Promise.all(pages.map(async (p) => (p.ai ? { result: await aiJpg(p.ai) } : p)))
+    pages = await Promise.all(pages.map(async (p) => (p.ai ? { n: p.n, result: await aiJpg(p.ai) } : p)))
   }
   if (format === 'pdf') return { files: [new File([await makePdf(pages)], `${base}.pdf`, { type: 'application/pdf' })], missing: [] }
-  const files = pages.map((p, i) => new File([p.result], pages.length > 1 ? `${base} - page ${i + 1}.jpg` : `${base}.jpg`, { type: 'image/jpeg' }))
+  const files = pages.map((p, i) => new File([p.result], pages.length > 1 ? `${safeName(scanName)} - page ${p.n || i + 1}.jpg` : `${base}.jpg`, { type: 'image/jpeg' }))
   return { files, missing: [] }
 }
 

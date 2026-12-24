@@ -119,10 +119,10 @@ function flow(items, area, y) {
 
 const NOPAD = '<w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>'
 
-function table(t, texts, fills, area) {
+function table(t, texts, fills, area, color = '#000000') {
   const R = t.ys.length - 1
   const C = t.xs.length - 1
-  const edge = (n, on) => `<w:${n} w:val="${on ? 'single' : 'nil'}" w:sz="6" w:space="0" w:color="000000"/>`
+  const edge = (n, on) => `<w:${n} w:val="${on ? 'single' : 'nil'}" w:sz="6" w:space="0" w:color="${hex(color)}"/>`
   const out = t.border !== 'none'
   const inH = t.border === 'all' || t.border === 'rows'
   const borders = `<w:tblBorders>${edge('top', out)}${edge('left', out && t.border !== 'rows')}${edge('bottom', out)}${edge('right', out && t.border !== 'rows')}${edge('insideH', inH)}${edge('insideV', t.border === 'all')}</w:tblBorders>`
@@ -240,7 +240,7 @@ export async function aiDocx(pages) {
         left = left.filter((x) => !above.includes(x))
         const res = flow(above, area, y)
         const space = Math.max(1, t.ys[0] - res.y)
-        content += res.xml + gap(space) + table(t, inside.get(t.id), items.filter((i) => i.type === 'box' && i.table === t.id), area) + gap(1)
+        content += res.xml + gap(space) + table(t, inside.get(t.id), items.filter((i) => i.type === 'box' && i.table === t.id && i.fill), area, items.find((i) => i.type === 'line' && i.table === t.id)?.color) + gap(1)
         y = Math.max(res.y + space, t.ys[0]) + (t.ys.at(-1) - t.ys[0]) + 1
       }
       const rest = flow(left, area, y)

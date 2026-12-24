@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { applyFilter, shrink } from '../cv'
 import { clearDraft, flatten, getDraft, saveDraft, shapeChanged } from '../draft'
+import { contain, useZoom } from '../zoom'
 import { Button, ConfirmSheet, IconButton, Notice, Spinner, TopBar } from '../components/ui'
 
 const FILTERS = [['original', 'Original'], ['magic', 'Magic color'], ['gray', 'Grayscale'], ['bw', 'B&W']]
@@ -48,14 +49,26 @@ function Editor({ draft }) {
       setError(e.name === 'QuotaExceededError' ? 'This phone is out of space. Delete some files and try again.' : e.message)
     }
   }
+  // The preview is small to be fast. The chosen look is then made again in full size, for zooming in.
+  const [sharp, setSharp] = useState(null) // { id, canvas }
+  useEffect(() => {
+    if (!looks) return
+    let off = false
+    const wait = setTimeout(async () => {
+      try {
+        const canvas = await applyFilter(await flatten(draft), filter)
+        if (!off) setSharp({ id: filter, canvas })
+      } catch { /* the small preview stays */ }
+    }, 250)
+    return () => { off = true; clearTimeout(wait) }
+  }, [looks, filter])
   const keep = () => { draft.filter = filter; draft.rotation = turn }
 
   return (
-    <div className="flex h-dvh flex-col">
+    <div className="flex h-dvh touch-pan-x touch-pan-y flex-col">
       <TopBar title={draft.number ? `Page ${draft.number}` : 'Choose a look'} onBack={() => { keep(); draft.editing ? go(`/doc/${draft.docId}`) : go(-1) }} />
-      <div className="flex min-h-0 flex-1 items-center justify-center p-5">
-        {looks ? <Preview canvas={looks[filter]} turn={turn} /> : !error && <Spinner />}
-      </div>
+      {looks ? <Preview canvas={sharp?.id === filter ? sharp.canvas : looks[filter]} turn={turn} />
+        : <div className="flex min-h-0 flex-1 items-center justify-center">{!error && <Spinner />}</div>}
       <div className="safe-bottom shrink-0 border-t border-line bg-surface px-5 pt-4">
         <div className="mx-auto flex max-w-xl flex-col gap-4">
           <div role="group" aria-label="Filters" className="flex justify-between gap-2.5">
@@ -102,26 +115,18 @@ function Thumb({ canvas }) {
 
 // Turns with CSS, sized so the turned page still fits.
 function Preview({ canvas, turn }) {
-  const box = useRef()
   const ref = useDraw(canvas)
-  const [size, setSize] = useState({ w: 0, h: 0 })
   const side = Math.abs(turn / 90) % 2 === 1
-  useEffect(() => {
-    const fit = () => {
-      if (!box.current) return
-      const r = box.current.getBoundingClientRect()
-      const k = Math.min(r.width / (side ? canvas.height : canvas.width), r.height / (side ? canvas.width : canvas.height))
-      setSize({ w: canvas.width * k, h: canvas.height * k })
-    }
-    fit()
-    const o = new ResizeObserver(fit)
-    o.observe(box.current)
-    return () => o.disconnect()
-  }, [canvas, side])
+  const zoom = useZoom({ size: side ? contain(canvas.height, canvas.width, 20) : contain(canvas.width, canvas.height, 20), pad: 20 })
+  useEffect(() => zoom.reset(), [turn])
+  const w = side ? zoom.h : zoom.w
+  const h = side ? zoom.w : zoom.h
   return (
-    <div ref={box} className="flex size-full items-center justify-center">
-      <canvas ref={ref} role="img" aria-label="Page preview" className="shrink-0 shadow-[0_8px_28px_rgba(18,25,43,0.14)] transition-transform duration-200 motion-reduce:transition-none"
-        style={{ width: size.w, height: size.h, transform: `rotate(${turn}deg)` }} />
+    <div {...zoom.area} aria-label="Page preview. Pinch to zoom." className="relative min-h-0 flex-1 overflow-hidden select-none">
+      <div {...zoom.content}>
+        <canvas ref={ref} role="img" aria-label="Page preview" className="absolute max-w-none shadow-[0_8px_28px_rgba(18,25,43,0.14)] transition-transform duration-200 motion-reduce:transition-none"
+          style={{ width: w, height: h, left: (zoom.w - w) / 2, top: (zoom.h - h) / 2, transform: `rotate(${turn}deg)` }} />
+      </div>
     </div>
   )
 }

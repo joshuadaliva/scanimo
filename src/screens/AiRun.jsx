@@ -1,12 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { db, saveAi } from '../db'
+import { db, pagesOf, saveAi } from '../db'
 import { PAPERS, getModel, getModels, setModel } from '../prefs'
 import { readPage } from '../ai/gemini'
 import { buildPage } from '../ai/build'
 import { allText } from '../ai/layout'
 import { readPhoto, toBlob } from '../cv'
 import { BlobImage, Button, Icon, Select, Spinner, TopBar } from '../components/ui'
+
+function skipNote(list) {
+  const say = (l, one, more) => l.length && `${l.length > 1 ? 'Pages' : 'Page'} ${l.map((s) => s.n).join(', ')} ${l.length > 1 ? more : one}`
+  return [
+    say(list.filter((s) => s.empty), 'has no text, so it was skipped.', 'have no text, so they were skipped.'),
+    say(list.filter((s) => !s.empty), 'was skipped.', 'were skipped.'),
+  ].filter(Boolean).join(' ')
+}
 
 export default function AiRun() {
   const id = Number(useParams().id)
@@ -21,14 +29,18 @@ export default function AiRun() {
   const [model, pickModel] = useState(getModel)
   const [round, setRound] = useState(0) // goes up on "Try again"
   const done = useRef([])
+  const skipped = useRef([]) // { id, n, empty }
+  const [numbers, setNumbers] = useState({}) // page id -> its number in the scan
   const steps = ['Getting the page ready', 'Gemini is reading it', `Building the ${PAPERS[paper].name} page`]
 
   useEffect(() => {
     const stop = new AbortController()
     ;(async () => {
       try {
+        const n = Object.fromEntries((await pagesOf(id)).map((p, i) => [p.id, i + 1]))
+        setNumbers(n)
         for (let i = 0; i < ids.length; i++) {
-          if (done.current.includes(ids[i])) continue
+          if (done.current.includes(ids[i]) || skipped.current.some((s) => s.id === ids[i])) continue
           const p = await db.pages.get(ids[i])
           if (stop.signal.aborted) return
           if (!p) continue
@@ -41,12 +53,19 @@ export default function AiRun() {
           const reply = await readPage(jpg, model, stop.signal)
           if (stop.signal.aborted) return
           setStep(2)
-          const ai = await buildPage(reply, p, { paper, model, matchFonts: q.get('fonts') !== '0', keepImages: q.get('images') !== '0' })
+          let ai
+          try {
+            ai = await buildPage(reply, p, { paper, model, matchFonts: q.get('fonts') !== '0', keepImages: q.get('images') !== '0' })
+          } catch (e) {
+            if (e.kind !== 'empty') throw e
+            skipped.current.push({ id: p.id, n: n[p.id], empty: true }) // nothing to read: go on with the next page
+            continue
+          }
           if (stop.signal.aborted) return
           await saveAi(p.id, ai, allText(ai.items))
           done.current.push(p.id)
         }
-        go(done.current.length ? `/compare/${done.current[0]}` : `/doc/${id}`, { replace: true })
+        go(done.current.length ? `/compare/${done.current[0]}` : `/doc/${id}`, { replace: true, state: { note: skipNote(skipped.current) } })
       } catch (e) {
         if (stop.signal.aborted) return
         setError(e)
@@ -56,6 +75,8 @@ export default function AiRun() {
   }, [round])
 
   const leave = () => go(`/doc/${id}`, { replace: true })
+  const skip = () => { skipped.current.push({ id: ids[at], n: numbers[ids[at]] }); setError(null); setRound(round + 1) }
+  const left = ids.filter((x) => !done.current.includes(x) && !skipped.current.some((s) => s.id === x))
   const again = () => { setModel(model); setError(null); setRound(round + 1) }
 
   return (
@@ -74,15 +95,16 @@ export default function AiRun() {
           {error ? (
             <>
               <div className="flex flex-col gap-1" role="alert">
-                <h2 className="text-[22px] font-extrabold tracking-tight">Page {at + 1} was not finished</h2>
+                <h2 className="text-[22px] font-extrabold tracking-tight">Page {numbers[ids[at]] || at + 1} was not finished</h2>
                 <p className="text-[15px] leading-normal text-muted">{error.message}</p>
               </div>
               {error.kind === 'key' && !/not allowed/.test(error.message)
-                ? <Button onClick={() => go(`/settings?from=${encodeURIComponent(`/ai/${id}`)}`)}>Open Settings</Button>
+                ? <Button onClick={() => go(`/settings?from=${encodeURIComponent(`/ai/${id}?pages=${left.join()}`)}`)}>Open Settings</Button>
                 : (
                   <>
                     <Select label="Model" value={model} onChange={pickModel}>{getModels().map((m) => <option key={m}>{m}</option>)}</Select>
                     <Button look="marker" icon="marker" onClick={again}>Try again</Button>
+                    {ids.length > 1 && <Button look="plain" onClick={skip}>Skip this page</Button>}
                   </>
                 )}
               <Button look="plain" onClick={leave}>{done.current.length ? 'Stop here and keep finished pages' : 'Go back'}</Button>
@@ -90,7 +112,7 @@ export default function AiRun() {
           ) : (
             <>
               <div className="flex items-baseline justify-between gap-3">
-                <h2 className="text-[22px] font-extrabold tracking-tight">Reading page {at + 1}</h2>
+                <h2 className="text-[22px] font-extrabold tracking-tight">Reading page {numbers[ids[at]] || at + 1}</h2>
                 {ids.length > 1 && <span className="text-sm text-muted">{at + 1} of {ids.length}</span>}
               </div>
               <ol aria-live="polite" className="flex flex-col gap-3">

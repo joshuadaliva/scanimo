@@ -52,6 +52,24 @@ export function parse(item) {
     return out
   })
 }
+// The other way round: { text, bold, italic, underline } from styled pieces.
+// A style that every word has belongs to the whole text, the rest goes in as codes.
+export function fold(lines) {
+  const words = lines.flat().filter((r) => r.t.trim())
+  const whole = {}
+  for (const k of ['bold', 'italic', 'underline']) whole[k] = words.length > 0 && words.every((r) => r[k])
+  const text = lines.map((l) => {
+    const joined = []
+    for (const r of l) {
+      const s = { b: r.bold && !whole.bold, i: r.italic && !whole.italic, u: r.underline && !whole.underline }
+      const last = joined.at(-1)
+      if (last && last.b === s.b && last.i === s.i && last.u === s.u) last.t += r.t
+      else joined.push({ t: r.t, ...s })
+    }
+    return joined.map((r) => ['u', 'i', 'b'].reduce((t, k) => (r[k] ? `<${k}>${t}</${k}>` : t), r.t)).join('')
+  }).join('\n')
+  return { text, ...whole }
+}
 export const plain = (text) => text.replace(/<\/?[biu]>/g, '')
 export const lineWidths = (item) => parse(item).map((l) => l.reduce((n, r) => n + measure(r.t, item.font, r.bold, r.italic), 0))
 

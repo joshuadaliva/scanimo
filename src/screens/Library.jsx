@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, deleteDoc, deleteFolder, pagesOf, updateDoc } from '../db'
 import { usePhotoUpload } from '../upload'
+import { Mark, SelectHeader, useHold, useSelection } from '../select'
 import { AiTag, BlobImage, BottomNav, Button, ConfirmSheet, Icon, IconButton, MenuItem, NameSheet, Notice, Sheet } from '../components/ui'
 
 const pagesText = (n) => `${n} ${n === 1 ? 'page' : 'pages'}`
@@ -21,6 +22,8 @@ export default function Library() {
   const [sheet, setSheet] = useState(null) // { kind, doc }
   const fileRef = useRef()
   const upload = usePhotoUpload({ folderId })
+  const sel = useSelection()
+  const hold = useHold(sel.toggle)
 
   const folders = useLiveQuery(() => db.folders.orderBy('name').toArray())
   const docs = useLiveQuery(async () => {
@@ -37,6 +40,8 @@ export default function Library() {
   const word = find.trim().toLowerCase()
   const shown = docs.filter((d) => (!folder || d.folderId === folder.id) && (d.name.toLowerCase().includes(word) || d.words.includes(word)))
   const doc = sheet?.doc
+  const chosen = shown.filter((d) => sel.ids.includes(d.id))
+  const finish = () => { close(); if (sel.on) sel.stop() }
 
   const picker = (
     <input ref={fileRef} type="file" accept="image/*" multiple hidden
@@ -74,8 +79,9 @@ export default function Library() {
 
   return (
     <>
+      {sel.on && <SelectHeader count={chosen.length} all={chosen.length === shown.length} onAll={() => sel.set(chosen.length === shown.length ? [] : shown.map((d) => d.id))} onClose={sel.stop} />}
       <main className="mx-auto flex max-w-3xl flex-col gap-4 px-5 pt-6 pb-32">
-        <div className="flex items-center justify-between">
+        <div hidden={sel.on} className="flex items-center justify-between [&[hidden]]:hidden">
           <h1 className="text-3xl font-extrabold tracking-tight">My scans</h1>
           <IconButton icon="image" label="Upload a photo" className="-mr-2" disabled={upload.busy} onClick={() => fileRef.current.click()} />
         </div>
@@ -84,7 +90,7 @@ export default function Library() {
           <input type="search" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Search scans" placeholder="Search names or text inside"
             className="min-w-0 flex-1 bg-transparent text-base font-medium outline-none" />
         </label>
-        <div className="-mx-5 flex gap-2 overflow-x-auto px-5 py-1 [scrollbar-width:none]">
+        <div hidden={sel.on} className="-mx-5 flex gap-2 overflow-x-auto px-5 py-1 [&[hidden]]:hidden [scrollbar-width:none]">
           <button type="button" aria-pressed={!folder} className={chip(!folder)} onClick={() => setParams({}, { replace: true })}>All</button>
           {folders.map((f) => (
             <button key={f.id} type="button" aria-pressed={folder?.id === f.id} className={chip(folder?.id === f.id)}
@@ -104,8 +110,10 @@ export default function Library() {
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-3.5 gap-y-4">
             {shown.map((d) => (
               <li key={d.id} className="relative min-w-0">
-                <Link to={`/doc/${d.id}`} className="flex flex-col gap-2">
-                  <span className="relative block h-41 overflow-hidden rounded-[14px] bg-mat px-6 pt-4">
+                <Link to={`/doc/${d.id}`} {...hold(d.id)} onClick={(e) => { if (sel.on) { e.preventDefault(); sel.toggle(d.id) } }} aria-label={sel.on ? `${sel.ids.includes(d.id) ? 'Unselect' : 'Select'} ${d.name}` : undefined}
+                  className="flex flex-col gap-2 select-none [-webkit-touch-callout:none]">
+                  <span className={`relative block h-41 overflow-hidden rounded-[14px] bg-mat px-6 pt-4 ${sel.ids.includes(d.id) ? 'ring-4 ring-accent' : ''}`}>
+                    {sel.on && <Mark on={sel.ids.includes(d.id)} />}
                     <BlobImage blob={d.cover} alt="" className="w-full shadow-[0_4px_14px_rgba(18,25,43,0.16)]" />
                     {d.ai && <AiTag className="absolute bottom-2 left-2" />}
                   </span>
@@ -114,7 +122,7 @@ export default function Library() {
                     <span className="truncate text-[13px] text-muted">{pagesText(d.count)}, {dayText(d.updatedAt)}</span>
                   </span>
                 </Link>
-                <IconButton icon="dots" label={`Options for ${d.name}`} className="absolute -right-2.5 bottom-0 text-muted" onClick={() => setSheet({ kind: 'doc', doc: d })} />
+                <IconButton icon="dots" label={`Options for ${d.name}`} className={`absolute -right-2.5 bottom-0 text-muted ${sel.on ? 'invisible' : ''}`} onClick={() => setSheet({ kind: 'doc', doc: d })} />
               </li>
             ))}
           </ul>
@@ -127,7 +135,14 @@ export default function Library() {
       </main>
       {picker}
       <Notice onClose={upload.clear}>{upload.error}</Notice>
-      <BottomNav on="/" folderId={folder?.id} />
+      {sel.on ? (
+        <div className="safe-bottom fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface px-5 pt-3.5">
+          <div className="mx-auto flex max-w-xl gap-2.5">
+            <Button icon="folder" className="flex-1" disabled={!chosen.length} onClick={() => setSheet({ kind: 'move', docs: chosen })}>Move to folder</Button>
+            <IconButton icon="trash" label="Delete selected scans" disabled={!chosen.length} className="size-14 bg-[#b42318] text-white" onClick={() => setSheet({ kind: 'delete', docs: chosen })} />
+          </div>
+        </div>
+      ) : <BottomNav on="/" folderId={folder?.id} />}
 
       {sheet?.kind === 'newFolder' && (
         <NameSheet title="New folder" label="Folder name" action="Create folder" onClose={close}
@@ -152,9 +167,10 @@ export default function Library() {
       {sheet?.kind === 'doc' && (
         <Sheet title={doc.name} onClose={close}>
           <div>
+            {!sel.on && <MenuItem icon="select" onClick={() => { close(); sel.toggle(doc.id) }}>Select</MenuItem>}
             <MenuItem icon="pen" onClick={() => setSheet({ kind: 'rename', doc })}>Rename</MenuItem>
-            <MenuItem icon="folder" onClick={() => setSheet({ kind: 'move', doc })}>Move to folder</MenuItem>
-            <MenuItem icon="trash" danger onClick={() => setSheet({ kind: 'delete', doc })}>Delete</MenuItem>
+            <MenuItem icon="folder" onClick={() => setSheet({ kind: 'move', docs: [doc] })}>Move to folder</MenuItem>
+            <MenuItem icon="trash" danger onClick={() => setSheet({ kind: 'delete', docs: [doc] })}>Delete</MenuItem>
           </div>
         </Sheet>
       )}
@@ -166,16 +182,17 @@ export default function Library() {
         <Sheet title="Move to folder" onClose={close}>
           <div className="max-h-[50dvh] overflow-y-auto">
             {[{ id: 0, name: 'No folder' }, ...folders].map((f) => (
-              <MenuItem key={f.id} icon={(doc.folderId || 0) === f.id ? 'check' : 'folder'}
-                onClick={async () => { await updateDoc(doc.id, { folderId: f.id }); close() }}>{f.name}</MenuItem>
+              <MenuItem key={f.id} icon={sheet.docs.every((d) => (d.folderId || 0) === f.id) ? 'check' : 'folder'}
+                onClick={async () => { finish(); for (const d of sheet.docs) await updateDoc(d.id, { folderId: f.id }) }}>{f.name}</MenuItem>
             ))}
             {!folders.length && <p className="px-2 pt-2 text-sm text-muted">Tap “+ Folder” on the main screen to make one first.</p>}
           </div>
         </Sheet>
       )}
       {sheet?.kind === 'delete' && (
-        <ConfirmSheet title="Delete this scan?" text={`“${doc.name}” and its ${pagesText(doc.count)} will be gone for good.`} action="Delete" onClose={close}
-          onYes={async () => { await deleteDoc(doc.id); close() }} />
+        <ConfirmSheet title={sheet.docs.length > 1 ? `Delete ${sheet.docs.length} scans?` : 'Delete this scan?'}
+          text={sheet.docs.length > 1 ? `All their pages (${sheet.docs.reduce((n, d) => n + d.count, 0)}) will be gone for good.` : `“${sheet.docs[0].name}” and its ${pagesText(sheet.docs[0].count)} will be gone for good.`} action="Delete" onClose={close}
+          onYes={async () => { finish(); for (const d of sheet.docs) await deleteDoc(d.id) }} />
       )}
     </>
   )
