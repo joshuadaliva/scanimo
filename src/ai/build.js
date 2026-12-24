@@ -19,7 +19,8 @@ const notWhite = (c) => {
   return v && [1, 3, 5].some((i) => parseInt(v.slice(i, i + 2), 16) < 246) ? v : null
 }
 const SWAP = { '☐': '□', '☑': '■', '☒': '■', '✓': '√', '✔': '√', '\u00a0': ' ', '\t': '    ', '●': '•' }
-const clean = (s) => String(s ?? '').replace(/\r/g, '').replace(/[☐☑☒✓✔\u00a0\t●]/g, (c) => SWAP[c]).split('\n').map((l) => l.trimEnd()).join('\n').replace(/^\n+|\n+$/g, '')
+// Gemini sometimes writes a line break as the two characters \n instead of a real one.
+const clean = (s) => String(s ?? '').replace(/(?:\\r)?\\n/g, '\n').replace(/\r/g, '').replace(/[☐☑☒✓✔\u00a0\t●]/g, (c) => SWAP[c]).split('\n').map((l) => l.trimEnd()).join('\n').replace(/^\n+|\n+$/g, '')
 
 export async function buildPage(reply, page, { paper, matchFonts, keepImages, model }) {
   if (!reply || !Array.isArray(reply.texts)) throw new AiError('Gemini’s answer was not usable. Try again, or try another model.', 'busy')
