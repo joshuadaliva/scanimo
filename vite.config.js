@@ -11,9 +11,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       manifest: {
-        name: 'My Scans',
-        short_name: 'My Scans',
-        description: 'Scan papers with your phone and save them as PDF or JPG.',
+        name: 'Scanimo',
+        short_name: 'Scanimo',
+        description: 'Scan papers with your phone and keep the same layout with AI.',
         theme_color: '#F3F5F9',
         background_color: '#F3F5F9',
         display: 'standalone',
@@ -25,7 +25,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,ttf}'],
         maximumFileSizeToCacheInBytes: 20 * 1024 * 1024, // opencv.js is big
       },
     }),

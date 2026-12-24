@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, deleteDoc, deleteFolder, pagesOf } from '../db'
 import { usePhotoUpload } from '../upload'
-import { BlobImage, BottomNav, Button, ConfirmSheet, Icon, IconButton, MenuItem, NameSheet, Notice, Sheet } from '../components/ui'
+import { AiTag, BlobImage, BottomNav, Button, ConfirmSheet, Icon, IconButton, MenuItem, NameSheet, Notice, Sheet } from '../components/ui'
 
 const pagesText = (n) => `${n} ${n === 1 ? 'page' : 'pages'}`
 function dayText(t) {
@@ -27,7 +27,7 @@ export default function Library() {
     const all = await db.docs.orderBy('updatedAt').reverse().toArray()
     return Promise.all(all.map(async (d) => {
       const pages = await pagesOf(d.id)
-      return { ...d, count: pages.length, cover: pages[0]?.thumb }
+      return { ...d, count: pages.length, cover: pages[0]?.thumb, ai: pages.some((p) => p.ai), words: pages.map((p) => p.aiText || '').join(' ').toLowerCase() }
     }))
   })
   if (!docs || !folders) return null
@@ -35,7 +35,7 @@ export default function Library() {
   const close = () => setSheet(null)
   const folder = folders.find((f) => f.id === folderId)
   const word = find.trim().toLowerCase()
-  const shown = docs.filter((d) => (!folder || d.folderId === folder.id) && d.name.toLowerCase().includes(word))
+  const shown = docs.filter((d) => (!folder || d.folderId === folder.id) && (d.name.toLowerCase().includes(word) || d.words.includes(word)))
   const doc = sheet?.doc
 
   const picker = (
@@ -81,7 +81,7 @@ export default function Library() {
         </div>
         <label className="flex h-[50px] items-center gap-2.5 rounded-[14px] border border-line bg-surface px-3.5 focus-within:border-accent">
           <Icon name="search" size={20} className="text-muted" />
-          <input type="search" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Search scans" placeholder="Search by name"
+          <input type="search" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Search scans" placeholder="Search names or text inside"
             className="min-w-0 flex-1 bg-transparent text-base font-medium outline-none" />
         </label>
         <div className="-mx-5 flex gap-2 overflow-x-auto px-5 py-1 [scrollbar-width:none]">
@@ -105,8 +105,9 @@ export default function Library() {
             {shown.map((d) => (
               <li key={d.id} className="relative min-w-0">
                 <Link to={`/doc/${d.id}`} className="flex flex-col gap-2">
-                  <span className="block h-41 overflow-hidden rounded-[14px] bg-mat px-6 pt-4">
+                  <span className="relative block h-41 overflow-hidden rounded-[14px] bg-mat px-6 pt-4">
                     <BlobImage blob={d.cover} alt="" className="w-full shadow-[0_4px_14px_rgba(18,25,43,0.16)]" />
+                    {d.ai && <AiTag className="absolute bottom-2 left-2" />}
                   </span>
                   <span className="flex flex-col gap-0.5 pr-9">
                     <strong className="truncate text-[15px] font-bold">{d.name}</strong>
@@ -119,7 +120,7 @@ export default function Library() {
           </ul>
         ) : (
           <div className="flex flex-col items-center gap-5 pt-14 text-center">
-            <p className="text-base text-muted">{word ? `No scan is named “${find.trim()}”.` : 'No scans here yet.'}</p>
+            <p className="text-base text-muted">{word ? `Nothing found for “${find.trim()}”.` : 'No scans here yet.'}</p>
             {!word && actions}
           </div>
         )}

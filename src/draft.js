@@ -15,8 +15,11 @@ export async function startDraft(photo, extra = {}) {
   return draft
 }
 export function openDraft(d) {
-  draft = { flat: null, found: true, ...d }
+  draft = { flat: null, found: true, was: { corners: d.corners, rotation: d.rotation }, ...d }
 }
+
+export const shapeChanged = (d) =>
+  !d.editing || d.rotation % 360 !== d.was.rotation % 360 || JSON.stringify(d.corners) !== JSON.stringify(d.was.corners)
 
 export async function flatten(d) {
   if (!d.flat) {
@@ -27,15 +30,20 @@ export async function flatten(d) {
 }
 
 export async function saveDraft(d) {
+  // Same photo, only edited: keep the stored original as it is.
+  const keepPhoto = d.editing
   const done = rotate(await applyFilter(await flatten(d), d.filter), d.rotation)
   const [original, result, thumb] = await Promise.all([
-    toBlob(d.photo, 0.9),
+    keepPhoto ? null : toBlob(d.photo, 0.9),
     toBlob(done),
     toBlob(shrink(done, done.width, done.height, 480), 0.82),
   ])
   return savePage({
     docId: d.docId, pageId: d.pageId, folderId: d.folderId,
-    original, result, thumb,
+    ...(!keepPhoto && { original }),
+    // The AI page only fits the exact scan it was made from.
+    ...(d.pageId && shapeChanged(d) && { ai: undefined, aiText: undefined }),
+    result, thumb,
     corners: d.corners, rotation: d.rotation, filter: d.filter,
     w: done.width, h: done.height,
   })

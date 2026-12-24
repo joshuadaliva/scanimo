@@ -38,6 +38,9 @@ export async function savePage({ docId, pageId, folderId, ...page }) {
   return id
 }
 
+// Keeps the AI page next to the scan it was made from.
+export const saveAi = (pageId, ai, aiText) => db.pages.update(pageId, { ai, aiText })
+
 export const reorderPages = (ids) =>
   db.transaction('rw', db.pages, () => Promise.all(ids.map((id, order) => db.pages.update(id, { order }))))
 

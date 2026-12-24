@@ -76,3 +76,7 @@
   .sheet, .blink { animation: none; }
   .animate-spin { animation-duration: 3s; }
 }
+
+.beam { animation: beam 2.4s ease-in-out infinite alternate; }
+@keyframes beam { from { top: 0; } to { top: 100%; } }
+@media (prefers-reduced-motion: reduce) { .beam { animation: none; top: 50%; } }

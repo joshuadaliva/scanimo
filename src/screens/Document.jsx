@@ -8,7 +8,7 @@ import { db, deleteDoc, pagesOf, reorderPages } from '../db'
 import { readPhoto } from '../cv'
 import { openDraft } from '../draft'
 import { canShare, makeFiles, saveFiles } from '../export'
-import { BlobImage, Button, ConfirmSheet, Field, Icon, IconButton, MenuItem, NameSheet, Notice, Sheet, TopBar } from '../components/ui'
+import { AiTag, BlobImage, Button, ConfirmSheet, Field, Icon, IconButton, MenuItem, NameSheet, Notice, Sheet, TopBar } from '../components/ui'
 
 export default function Document() {
   const id = Number(useParams().id)
@@ -40,7 +40,7 @@ export default function Document() {
   }
   async function edit(p, n) {
     try {
-      openDraft({ photo: await readPhoto(p.original), corners: p.corners, rotation: p.rotation, filter: p.filter, docId: id, pageId: p.id, number: n, editing: true })
+      openDraft({ photo: await readPhoto(p.original), corners: p.corners, rotation: p.rotation, filter: p.filter, docId: id, pageId: p.id, number: n, editing: true, hasAi: !!p.ai })
       go('/filters')
     } catch (e) { setError(e.message) }
   }
@@ -56,7 +56,7 @@ export default function Document() {
           onDragEnd={({ active, over }) => { if (over && active.id !== over.id) arrange(ids.indexOf(active.id), ids.indexOf(over.id)) }}>
           <SortableContext items={ids} strategy={rectSortingStrategy}>
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-4 gap-y-2">
-              {pages.map((p, i) => <PageCard key={p.id} page={p} n={i + 1} onOpen={() => edit(p, i + 1)} onMenu={() => setSheet({ kind: 'page', pageId: p.id })} />)}
+              {pages.map((p, i) => <PageCard key={p.id} page={p} n={i + 1} onOpen={() => (p.ai ? go(`/compare/${p.id}`) : edit(p, i + 1))} onMenu={() => setSheet({ kind: 'page', pageId: p.id })} />)}
               <li>
                 <button type="button" onClick={() => go(`/camera?doc=${id}`)}
                   className="flex min-h-38 w-full flex-col items-center justify-center gap-2 rounded-[14px] border-2 border-dashed border-edge text-[15px] font-bold">
@@ -68,7 +68,10 @@ export default function Document() {
         </DndContext>
       </main>
       <div className="safe-bottom fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface px-5 pt-3.5">
-        <Button icon="share" className="mx-auto w-full max-w-xl" disabled={!pages.length} onClick={() => setSheet({ kind: 'export' })}>Export</Button>
+        <div className="mx-auto flex max-w-xl gap-2.5">
+          <Button icon="marker" look="marker" className="flex-[1.4]" disabled={!pages.length} onClick={() => go(`/ai/${id}`)}>Scan with AI</Button>
+          <Button icon="share" className="flex-1" disabled={!pages.length} onClick={() => setSheet({ kind: 'export' })}>Export</Button>
+        </div>
       </div>
 
       {sheet?.kind === 'export' && <ExportSheet doc={doc} pages={pages} onClose={close} />}
@@ -78,8 +81,9 @@ export default function Document() {
       {sheet?.kind === 'page' && page && (
         <Sheet title={`Page ${at + 1}`} onClose={close}>
           <div>
+            {page.ai && <MenuItem icon="marker" onClick={() => go(`/compare/${page.id}`)}>Open AI page</MenuItem>}
             <MenuItem icon="crop" onClick={() => { close(); edit(page, at + 1) }}>Edit corners, filter or rotation</MenuItem>
-            <MenuItem icon="camera" onClick={() => go(`/camera?doc=${id}&page=${page.id}`)}>Retake</MenuItem>
+            <MenuItem icon="camera" onClick={() => go(`/camera?doc=${id}&page=${page.id}`)}>{page.ai ? 'Retake (removes the AI page)' : 'Retake'}</MenuItem>
             <MenuItem icon="prev" disabled={at === 0} onClick={() => { arrange(at, at - 1); close() }}>Move earlier</MenuItem>
             <MenuItem icon="next" disabled={at === pages.length - 1} onClick={() => { arrange(at, at + 1); close() }}>Move later</MenuItem>
             <MenuItem icon="trash" danger onClick={() => setSheet({ kind: 'delete', pageId: page.id })}>Delete page</MenuItem>
@@ -101,8 +105,9 @@ function PageCard({ page, n, onOpen, onMenu }) {
   return (
     <li ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }} className={`flex flex-col gap-1 ${isDragging ? 'relative z-10 opacity-90' : ''}`}>
       <button type="button" ref={setActivatorNodeRef} {...attributes} {...listeners} onClick={onOpen} aria-label={`Open page ${n}`}
-        className="flex aspect-[1/1.414] w-full touch-manipulation items-center justify-center overflow-hidden bg-mat shadow-[0_4px_16px_rgba(18,25,43,0.12)] select-none [-webkit-touch-callout:none]">
+        className="relative flex aspect-[1/1.414] w-full touch-manipulation items-center justify-center overflow-hidden bg-mat shadow-[0_4px_16px_rgba(18,25,43,0.12)] select-none [-webkit-touch-callout:none]">
         <BlobImage blob={page.thumb} alt="" className="pointer-events-none size-full object-contain" />
+        {page.ai && <AiTag className="absolute bottom-2 left-2" />}
       </button>
       <div className="flex items-center justify-between text-sm font-bold">
         <span>Page {n}</span>
@@ -116,6 +121,9 @@ function ExportSheet({ doc, pages, onClose }) {
   const [name, setName] = useState(doc.name)
   const [format, setFormat] = useState('pdf')
   const [files, setFiles] = useState(null)
+  const hasAi = pages.some((p) => p.ai)
+  const [useAi, setUseAi] = useState(hasAi)
+  const [missing, setMissing] = useState([])
   const [error, setError] = useState('')
 
   // Made ahead of time: phones only allow sharing right after a tap.
@@ -124,12 +132,12 @@ function ExportSheet({ doc, pages, onClose }) {
     setFiles(null)
     const wait = setTimeout(async () => {
       try {
-        const f = await makeFiles(pages, format, name)
-        if (!off) setFiles(f)
+        const r = await makeFiles(pages, format, name, useAi)
+        if (!off) { setFiles(r.files); setMissing(r.missing) }
       } catch { if (!off) setError('The file could not be made. Try again.') }
     }, 250)
     return () => { off = true; clearTimeout(wait) }
-  }, [pages, format, name])
+  }, [pages, format, name, useAi])
 
   const share = async () => {
     try { await navigator.share({ files, title: name }) } catch (e) { if (e.name !== 'AbortError') setError('Sharing did not work. Use Save instead.') }
@@ -148,6 +156,17 @@ function ExportSheet({ doc, pages, onClose }) {
           </button>
         ))}
       </div>
+      {hasAi && (
+        <div role="group" aria-label="Which pages" className="flex gap-1 rounded-2xl border border-line p-[5px]">
+          {[[true, 'AI page'], [false, 'Original scan']].map(([v, text]) => (
+            <button key={text} type="button" aria-pressed={useAi === v} onClick={() => setUseAi(v)}
+              className={`h-11 flex-1 rounded-[11px] text-sm ${useAi === v ? 'bg-ink font-bold text-surface' : 'font-semibold'}`}>{text}</button>
+          ))}
+        </div>
+      )}
+      {useAi && format === 'pdf' && missing.length > 0 && (
+        <p role="alert" className="text-sm font-semibold text-danger">These characters are not in the PDF fonts and show as “?”: {missing.slice(0, 12).join(' ')}. Use JPG or Original scan instead.</p>
+      )}
       {error && <p role="alert" className="text-sm font-semibold text-danger">{error}</p>}
       <div className="flex gap-2.5">
         <Button icon="down" className="flex-1" look={files && canShare(files) ? 'plain' : 'primary'} disabled={!files} onClick={() => saveFiles(files)}>Save</Button>

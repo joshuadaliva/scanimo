@@ -9,6 +9,10 @@ import Crop from './screens/Crop'
 import Filters from './screens/Filters'
 import Document from './screens/Document'
 import Settings from './screens/Settings'
+import AiSetup from './screens/AiSetup'
+import AiRun from './screens/AiRun'
+import AiCompare from './screens/AiCompare'
+import AiEdit from './screens/AiEdit'
 
 applyTheme()
 
@@ -20,6 +24,10 @@ createRoot(document.getElementById('root')).render(
       <Route path="/crop" element={<Crop />} />
       <Route path="/filters" element={<Filters />} />
       <Route path="/doc/:id" element={<Document />} />
+      <Route path="/ai/:id" element={<AiSetup />} />
+      <Route path="/ai/:id/run" element={<AiRun />} />
+      <Route path="/compare/:pageId" element={<AiCompare />} />
+      <Route path="/edit/:pageId" element={<AiEdit />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { applyFilter, shrink } from '../cv'
-import { clearDraft, flatten, getDraft, saveDraft } from '../draft'
-import { Button, IconButton, Notice, Spinner, TopBar } from '../components/ui'
+import { clearDraft, flatten, getDraft, saveDraft, shapeChanged } from '../draft'
+import { Button, ConfirmSheet, IconButton, Notice, Spinner, TopBar } from '../components/ui'
 
 const FILTERS = [['original', 'Original'], ['magic', 'Magic color'], ['gray', 'Grayscale'], ['bw', 'B&W']]
 
@@ -18,6 +18,7 @@ function Editor({ draft }) {
   const [turn, setTurn] = useState(draft.rotation)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [ask, setAsk] = useState(false)
 
   useEffect(() => {
     let off = false
@@ -33,11 +34,12 @@ function Editor({ draft }) {
     return () => { off = true }
   }, [draft])
 
-  async function save() {
+  async function save(sure) {
+    keep()
+    if (draft.hasAi && sure !== true && shapeChanged(draft)) return setAsk(true)
+    setAsk(false)
     setBusy(true)
     try {
-      draft.filter = filter
-      draft.rotation = turn
       const id = await saveDraft(draft)
       clearDraft()
       go(`/doc/${id}`, { replace: true })
@@ -71,10 +73,14 @@ function Editor({ draft }) {
             <IconButton icon="crop" label="Adjust corners" className="size-14 bg-ground" onClick={() => { keep(); draft.editing ? go('/crop') : go(-1) }} />
             <IconButton icon="left" label="Rotate left" className="size-14 bg-ground" onClick={() => setTurn(turn - 90)} />
             <IconButton icon="right" label="Rotate right" className="size-14 bg-ground" onClick={() => setTurn(turn + 90)} />
-            <Button className="min-w-0 flex-1" busy={busy} disabled={!looks} onClick={save}>Save page</Button>
+            <Button className="min-w-0 flex-1" busy={busy} disabled={!looks} onClick={() => save()}>Save page</Button>
           </div>
         </div>
       </div>
+      {ask && (
+        <ConfirmSheet title="Remove the AI page?" action="Save and remove" onClose={() => setAsk(false)} onYes={() => save(true)}
+          text="The corners or rotation changed, so the AI page no longer matches. You can scan it with AI again." />
+      )}
       <Notice onClose={() => setError('')}>{error}</Notice>
     </div>
   )

@@ -25,6 +25,13 @@ const PATHS = {
   camera: 'M4 7h4l1.500-2.500h5L16 7h4a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1M15.500 13a3.500 3.500 0 1 1-7 0 3.500 3.500 0 0 1 7 0',
   prev: 'M19 12H5M11 6l-6 6 6 6',
   next: 'M5 12h14M13 6l6 6-6 6',
+  marker: 'M9 14l-3 3v3h4l2-3M9 14l8-10 4 3.500L13 17z',
+  lock: 'M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2M8 11V8a4 4 0 0 1 8 0v3',
+  alignleft: 'M4 6h16M4 12h10M4 18h13',
+  aligncenter: 'M4 6h16M7 12h10M6 18h12',
+  alignright: 'M4 6h16M10 12h10M7 18h13',
+  chevron: 'M7 10l5 5 5-5',
+  zoom: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0M20 20l-3.500-3.500M11 8v6M8 11h6',
 }
 
 export function Icon({ name, size = 22, width = 2, className = '' }) {
@@ -50,6 +57,7 @@ const LOOKS = {
   plain: 'bg-surface text-ink border border-edge',
   white: 'bg-white text-[#12192b]',
   danger: 'bg-[#b42318] text-white',
+  marker: 'bg-marker text-[#12192b]',
 }
 export function Button({ icon, look = 'primary', busy, className = '', children, ...rest }) {
   return (
@@ -70,7 +78,7 @@ export function Spinner({ size = 28 }) {
 }
 
 // Shows a Blob from the database as a picture.
-export function BlobImage({ blob, ...rest }) {
+export function useBlobUrl(blob) {
   const [url, setUrl] = useState()
   useEffect(() => {
     if (!blob) return
@@ -78,6 +86,10 @@ export function BlobImage({ blob, ...rest }) {
     setUrl(u)
     return () => URL.revokeObjectURL(u)
   }, [blob])
+  return url
+}
+export function BlobImage({ blob, ...rest }) {
+  const url = useBlobUrl(blob)
   return url ? <img src={url} draggable={false} {...rest} /> : null
 }
 
@@ -186,5 +198,38 @@ export function BottomNav({ on, folderId }) {
         {item('/settings', 'gear', 'Settings')}
       </div>
     </nav>
+  )
+}
+
+export const AiTag = ({ className = '' }) => (
+  <span className={`rounded-[7px] bg-marker px-2 py-1 text-xs font-bold text-[#12192b] ${className}`}>AI text</span>
+)
+
+export function Select({ label, value, onChange, children, className = '' }) {
+  return (
+    <label className={`flex flex-col gap-2 text-[15px] font-bold ${className}`}>
+      {label}
+      <span className="relative block">
+        <select value={value} onChange={(e) => onChange(e.target.value)} className="h-12 w-full appearance-none truncate rounded-xl border border-edge bg-surface pr-10 pl-3.5 text-base font-medium">{children}</select>
+        <Icon name="chevron" size={18} className="pointer-events-none absolute top-3.75 right-3 text-muted" />
+      </span>
+    </label>
+  )
+}
+
+export function PaperPicker({ value, onChange, papers }) {
+  return (
+    <div role="group" aria-label="Paper size" className="grid grid-cols-4 gap-2">
+      {Object.entries(papers).map(([id, p]) => {
+        const on = id === value
+        return (
+          <button key={id} type="button" aria-pressed={on} onClick={() => onChange(id)}
+            className={`flex h-41 min-w-0 flex-col items-center justify-end gap-2.5 rounded-2xl bg-surface pb-3 ${on ? 'ring-2 ring-accent' : 'ring-1 ring-line'}`}>
+            <span className={`rounded-[3px] border-2 ${on ? 'border-accent bg-tint' : 'border-edge bg-ground'}`} style={{ width: p.w * 0.085, height: p.h * 0.085 }} />
+            <span className="flex flex-col items-center gap-0.5"><strong className="text-[15px]">{p.name}</strong><span className="text-xs text-muted">{p.note}</span></span>
+          </button>
+        )
+      })}
+    </div>
   )
 }
