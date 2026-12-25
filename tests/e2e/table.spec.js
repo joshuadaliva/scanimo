@@ -62,17 +62,17 @@ test('one line of the table is missing in the answer: words stay readable', asyn
   expect(r.cut).toEqual([])
   expect(start(r, 'UT-A-08').base).toBeGreaterThan(start(r, 'UT-A-07').base + 30)
 })
-test('the letters beside a logo are not in its picture, the logo is', async ({ page }) => {
+test('a letterhead with a line further away is typed: its letters are not in the logo picture', async ({ page }) => {
   const r = await page.evaluate(async () => {
     const cv = await import('/src/cv.js')
     const { buildPage } = await import('/src/ai/build.js')
     const c = cv.newCanvas(1240, 1754), g = c.getContext('2d')
     g.fillStyle = '#fff'; g.fillRect(0, 0, 1240, 1754)
     g.fillStyle = '#24408e'; g.beginPath(); g.arc(200, 140, 32, 0, 7); g.fill()
-    g.fillStyle = '#111'; g.font = 'bold 26px serif'; g.fillText('CAMPUS NORTH', 238, 140); g.fillText('CITY COLLEGE', 238, 168)
+    g.fillStyle = '#111'; g.font = 'bold 26px serif'; g.fillText('CAMPUS NORTH', 238, 140); g.fillText('CITY COLLEGE', 290, 168)
     const at = (x0, y0, x1, y1) => [y0 / 1.754, x0 / 1.24, y1 / 1.754, x1 / 1.24].map(Math.round)
     const text = (t, b) => ({ text: t, box_2d: b, font: 'times', bold: true, italic: false, underline: false, align: 'left', color: '#000000', unsure: [] })
-    const ai = await buildPage({ texts: [text('CAMPUS NORTH', at(238, 121, 440, 141)), text('CITY COLLEGE', at(238, 149, 430, 169))], tables: [], lines: [], boxes: [], images: [{ kind: 'logo', box_2d: at(168, 108, 240, 172) }] },
+    const ai = await buildPage({ texts: [text('CAMPUS NORTH', at(238, 121, 440, 141)), text('CITY COLLEGE', at(290, 149, 482, 169))], tables: [], lines: [], boxes: [], images: [{ kind: 'logo', box_2d: at(168, 108, 240, 172) }] },
       { w: 1240, h: 1754, filter: 'magic', result: await cv.toBlob(c, 0.92) }, { paper: 'a4', matchFonts: true, keepImages: true, model: 'x' })
     const p = await cv.readPhoto(ai.items.find((i) => i.type === 'image').blob)
     const d = p.getContext('2d').getImageData(0, 0, p.width, p.height).data

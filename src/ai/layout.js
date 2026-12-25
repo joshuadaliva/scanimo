@@ -1,6 +1,6 @@
 // One layout for the screen, the JPG and the PDF, so all three look the same.
-// Units are points. A text item: { x, w, base, lh, size, text, font, bold, italic, underline, align, color, cell, unsure }
-// base = baseline of the first line, lh = distance between lines.
+// Units are points. A text item: { x, w, base, lh, size, text, font, bold, italic, underline, align, color, cell, unsure, indent }
+// base = baseline of the first line, lh = distance between lines, indent = how far the first line starts to the right.
 
 export const FONTS = {
   times: { css: 'Scan Times', file: 'tinos', name: 'Tinos', like: 'Times New Roman' },
@@ -73,16 +73,20 @@ export function fold(lines) {
 export const plain = (text) => text.replace(/<\/?[biu]>/g, '')
 export const lineWidths = (item) => parse(item).map((l) => l.reduce((n, r) => n + measure(r.t, item.font, r.bold, r.italic), 0))
 
+export const indentOf = (item) => (item.align === 'left' || item.align === 'justify' ? item.indent || 0 : 0)
+
 export function layout(item) {
   const lines = parse(item)
   const out = []
   lines.forEach((runs, i) => {
     const y = item.base + i * item.lh
     const wide = runs.reduce((n, r) => n + measure(r.t, item.font, r.bold, r.italic), 0) * item.size
+    const inset = i ? 0 : indentOf(item)
+    const room = item.w - inset
     const gaps = runs.reduce((n, r) => n + r.t.split(' ').length - 1, 0)
     // Stretch the spaces of a justified line, except the last one.
-    const stretch = item.align === 'justify' && i < lines.length - 1 && gaps && wide > item.w * 0.75 ? (item.w - wide) / gaps : 0
-    let x = item.x
+    const stretch = item.align === 'justify' && i < lines.length - 1 && gaps && wide > room * 0.75 ? (room - wide) / gaps : 0
+    let x = item.x + inset
     if (item.align === 'center') x += (item.w - wide) / 2
     if (item.align === 'right') x += item.w - wide
     for (const r of runs) {
@@ -125,4 +129,5 @@ export function bounds(item) {
   return { x: x - 3, y: item.base - item.size * 0.88, w: r - x + 6, h: (n - 1) * item.lh + item.size * 1.16 }
 }
 
-export const allText = (items) => items.filter((t) => t.type === 'text').map((t) => plain(t.text).replace(/\s+/g, ' ')).join('\n')
+// For search: the text, and the words that are part of a logo's picture.
+export const allText = (items) => items.filter((t) => t.type === 'text' || t.words).map((t) => (t.words || plain(t.text)).replace(/\s+/g, ' ')).join('\n')

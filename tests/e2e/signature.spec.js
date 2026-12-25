@@ -21,6 +21,7 @@ const run = (page, sign) => page.evaluate(async (sign) => {
     }
     g.strokeStyle = sign.color; g.lineWidth = sign.width; g.lineCap = 'round'; g.lineJoin = 'round'
     g.stroke(new Path2D(sign.path))
+    if (words) for (const m of sign.more || []) g.stroke(new Path2D(m.path))
     const soft = cv.newCanvas(W, H), s = soft.getContext('2d')
     s.filter = 'blur(1.2px)'; s.drawImage(c, 0, 0)
     return soft
@@ -30,16 +31,21 @@ const run = (page, sign) => page.evaluate(async (sign) => {
   const reply = {
     texts: [text('Very truly yours,', at(420, 967, 752, 1012)), text('MARIA CLARA D. SANTOS, CPA', at(402, 1153, 1052, 1194)), text('Acting Provincial Treasurer', at(430, 1214, 955, 1262), true)],
     tables: [], boxes: [], lines: sign.rule ? [{ box_2d: at(400, 1140, 1050, 1143), style: 'solid', thick: false, color: '#000000' }] : [],
-    images: [{ kind: sign.kind || 'signature', box_2d: at(...sign.box) }],
+    images: [{ kind: sign.kind || 'signature', box_2d: at(...sign.box) }, ...(sign.more || []).map((m) => ({ kind: 'signature', box_2d: at(...m.box) }))],
   }
   const cut = async (words) => {
     const ai = await buildPage(words ? reply : { ...reply, texts: [], lines: [] }, { w: W, h: H, filter: 'magic', result: await cv.toBlob(draw(words), 0.92) }, { paper: 'a4', matchFonts: true, keepImages: true, model: 'x' })
-    const c = await cv.readPhoto(ai.items.find((i) => i.type === 'image').blob)
-    return { c, d: c.getContext('2d').getImageData(0, 0, c.width, c.height).data }
+    // On a sheet as big as the page: the cut may be bigger than Gemini's box.
+    const it = ai.items.find((i) => i.type === 'image'), photo = await cv.readPhoto(it.blob)
+    const c = cv.newCanvas(W, H), g = c.getContext('2d')
+    g.fillStyle = '#fff'; g.fillRect(0, 0, W, H)
+    g.drawImage(photo, Math.round(((it.x - ai.map.x) / ai.map.w) * W), Math.round(((it.y - ai.map.y) / ai.map.h) * H))
+    return { c, d: g.getImageData(0, 0, W, H).data }
   }
-  const got = await cut(true), want = await cut(false)
+  const got = await cut(true), want = { c: draw(false) }
+  want.d = want.c.getContext('2d').getImageData(0, 0, W, H).data
   const w = got.c.width, h = got.c.height
-  const dark = (d, x, y) => x >= 0 && y >= 0 && x < w && y < h && d[(y * w + x) * 4] < 150
+  const dark = (d, x, y) => x >= 0 && y >= 0 && x < w && y < h && d[(y * w + x) * 4 + 1] < 150
   const near = (d, x, y, r) => { for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) if (dark(d, x + a, y + b)) return true; return false }
   let letters = 0, lost = 0, pen = 0
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -59,6 +65,14 @@ const cases = {
   'a thick black pen': { path: LOOP, color: '#111111', width: 13, box },
   'a black pen over a signature line': { path: LOOP, color: '#15151c', width: 8, box, rule: true },
   'a black pen that does not touch any word': { path: 'M480 1100C600 1040 640 1140 720 1060C800 1030 820 1130 990 1050', color: '#15151c', width: 8, box },
+  'a dark blue pen': { path: LOOP, color: '#0b1440', width: 8, box },
+  'a red pen': { path: LOOP, color: '#a01822', width: 8, box },
+  // Gemini's box is too small: it stops halfway the loop, or leaves out one side.
+  'small box, black pen': { path: LOOP, color: '#15151c', width: 9, box: [460, 990, 1020, 1160] },
+  'small box, dark blue pen': { path: LOOP, color: '#0b1440', width: 8, box: [460, 990, 820, 1130] },
+  'small box, blue pen': { path: LOOP, color: '#2340c0', width: 8, box: [560, 1000, 1020, 1120] },
+  'small box, dark blue pen over a signature line': { path: LOOP, color: '#0b1440', width: 8, box: [460, 990, 820, 1130], rule: true },
+  'small box, another signature close by stays out': { path: LOOP, color: '#0b1440', width: 8, box: [460, 990, 1020, 1130], more: [{ path: 'M1090 1100C1150 1000 1180 1140 1240 1040C1290 1010 1300 1110 1400 1050', box: [1075, 1000, 1415, 1130] }] },
   'a blue pen (as before)': { path: LOOP, color: '#2340c0', width: 8, box },
 }
 

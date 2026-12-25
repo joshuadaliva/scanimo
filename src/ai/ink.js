@@ -4,7 +4,9 @@
 const DARK = 170 // darker than this is ink
 
 // areas: { x0, y0, x1, y1, h }. h = height of one printed line, 0 for a drawn line.
-export function cleanInk(img, areas, kind = 'signature') {
+// sure: pixels that have the color of the pen, from tracePen.
+export function cleanInk(img, areas, kind = 'signature', sure = null) {
+  if (sure && areas.length) return cleanBlack(img, areas, sure)
   const d = img.data
   const isColored = (i) => {
     const hi = Math.max(d[i], d[i + 1], d[i + 2])
@@ -36,7 +38,7 @@ export function cleanInk(img, areas, kind = 'signature') {
 }
 
 // Pieces of touching pixels. ok(i) says which pixels count.
-function pieces(w, h, ok) {
+export function pieces(w, h, ok) {
   const seen = new Uint8Array(w * h)
   const out = []
   for (let s = 0; s < w * h; s++) {
@@ -57,7 +59,7 @@ function pieces(w, h, ok) {
 
 // A black pen has the same color as print, so it is told apart by where it goes:
 // a pen stroke comes from outside the printed words, a letter stays inside them.
-function cleanBlack({ data: d, width: w, height: h }, areas) {
+function cleanBlack({ data: d, width: w, height: h }, areas, sure) {
   const n = w * h
   const ink = new Uint8Array(n)
   for (let i = 0; i < n; i++) ink[i] = Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) < DARK ? 1 : 0
@@ -92,7 +94,7 @@ function cleanBlack({ data: d, width: w, height: h }, areas) {
     mixed.push(all)
   }
   // The pen could not be found: a double name is better than a lost signature.
-  if (!penSize || (!mixed.length && !print.length)) return 'none'
+  if ((!penSize && !sure?.some(Boolean)) || (!mixed.length && !print.length)) return 'none'
 
   // Half the width of the pen line
   const across = (i, step) => {
@@ -106,7 +108,9 @@ function cleanBlack({ data: d, width: w, height: h }, areas) {
   const R = Math.max(1, widths.sort((a, b) => a - b)[widths.length >> 1] / 2)
 
   const keep = new Float32Array(n) // 0..1
-  const stamp = (cx, cy) => {
+  let path = [] // where the last stroke went
+  const exits = [] // where strokes come out of the words again
+  const draw = ([cx, cy]) => {
     const r = R + 2.5
     for (let y = Math.max(0, Math.ceil(cy - r)); y <= Math.min(h - 1, cy + r); y++) for (let x = Math.max(0, Math.ceil(cx - r)); x <= Math.min(w - 1, cx + r); x++) {
       const v = Math.min(1, (r - Math.hypot(x - cx, y - cy)) / 1.5)
@@ -152,11 +156,12 @@ function cleanBlack({ data: d, width: w, height: h }, areas) {
       y += Math.sin(way) * 1.5
       const at = Math.round(y) * w + Math.round(x)
       if (x < 0 || y < 0 || x >= w || y >= h || covered(x, y, R * 0.8) < 0.75) return
-      stamp(x, y)
-      if (!inside[at] && len > R * 3) return
+      path.push([x, y])
+      if (!inside[at] && len > R * 3) { exits.push(at); return }
     }
   }
 
+  const hasColor = ([x, y]) => near(Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x)))).some((i) => sure[i])
   const erase = new Uint8Array(n)
   for (const list of print) for (const i of list) erase[i] = 1
   for (const all of mixed) {
@@ -170,7 +175,15 @@ function cleanBlack({ data: d, width: w, height: h }, areas) {
       for (const i of p) erase[i] = 1
       const mark = new Uint8Array(n)
       for (const i of gate) mark[i] = 1
-      pieces(w, h, (i) => mark[i]).forEach(follow)
+      for (const g of pieces(w, h, (i) => mark[i])) {
+        path = []
+        const before = exits.length
+        follow(g)
+        // The way went along a black letter instead of the pen: stop where the color ends.
+        if (sure) while (path.length && !hasColor(path.at(-1))) path.pop()
+        if (!sure || path.filter(hasColor).length > path.length * 0.4) path.forEach(draw)
+        else exits.length = before
+      }
     }
   }
 
@@ -184,6 +197,15 @@ function cleanBlack({ data: d, width: w, height: h }, areas) {
     }
     return out
   }
+  const save = (list) => { for (const i of list) { pen[i] = 1; erase[i] = 0 } }
+  // The rest of a stroke that came out on the other side, such as the end of a loop below the name
+  for (const list of pieces(w, h, (i) => erase[i] && !inside[i])) if (list.length > R * R * 12 && exits.some((e) => list.includes(e))) save(list)
+  // Pen that only runs inside the words. Short bits are color noise on the rim of a letter.
+  if (sure) for (const list of pieces(w, h, (i) => sure[i] && erase[i] && keep[i] < 0.5)) {
+    let x0 = w, x1 = 0, y0 = h, y1 = 0
+    for (const i of list) { const x = i % w, y = (i - x) / w; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
+    if (Math.hypot(x1 - x0, y1 - y0) > R * 9 || !inside[list[0]]) save(list)
+  }
   const white = grow(erase, 3)
   const rim = grow(pen, 2)
   for (let i = 0; i < n; i++) {
@@ -191,7 +213,7 @@ function cleanBlack({ data: d, width: w, height: h }, areas) {
     const k = rim[i] && !erase[i] ? 1 : keep[i]
     for (let c = 0; c < 3; c++) d[i * 4 + c] = Math.round(255 - (255 - d[i * 4 + c]) * k)
   }
-  return 'black'
+  return sure ? 'colored' : 'black'
 }
 
 // Takes letters that stand next to a logo out of its picture. areas = where the words are.
