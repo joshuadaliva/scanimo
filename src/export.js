@@ -51,11 +51,6 @@ export const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'Scan'
 // Gives { files, missing }. missing = characters the PDF fonts don't have.
 export async function makeFiles(pages, format, name, useAi, scanName = name) {
   const base = safeName(name)
-  // "Original scan" only exists for pages that were scanned.
-  if (!useAi && format !== 'docx' && pages.some((p) => p.made)) {
-    pages = pages.map((p) => (p.made ? p : { ...p, ai: undefined }))
-    useAi = true
-  }
   if (format === 'docx') {
     const { aiDocx } = await import('./ai/docx')
     const blob = await aiDocx(pages)

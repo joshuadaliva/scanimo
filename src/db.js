@@ -8,8 +8,6 @@ db.version(1).stores({
   // original = the photo, result = the finished page, thumb = small preview
   pages: '++id, docId, [docId+order]',
 })
-// formats = the user's own templates: a page whose words get replaced
-db.version(2).stores({ formats: '++id, name, createdAt' })
 
 export const pagesOf = (docId) =>
   db.pages.where('[docId+order]').between([docId, Dexie.minKey], [docId, Dexie.maxKey]).toArray()
@@ -42,42 +40,11 @@ export async function savePage({ docId, pageId, folderId, ...page }) {
 }
 
 // Keeps the AI page next to the scan it was made from.
-export async function saveAi(pageId, ai, aiText) {
-  let made
-  await db.transaction('rw', db.docs, db.pages, async () => {
-    await db.pages.update(pageId, { ai, aiText })
-    const page = await db.pages.get(pageId)
-    made = page.made
-    await touch(page.docId)
-  })
-  if (made) refreshPicture(pageId, ai)
-}
-// A page made by the app has no photo. Its picture is drawn again after a change.
-const drawing = new Map()
-async function refreshPicture(pageId, ai) {
-  const turn = {}
-  drawing.set(pageId, turn)
-  try {
-    const { drawPage } = await import('./ai/made')
-    const look = await drawPage(ai)
-    if (drawing.get(pageId) === turn) await db.pages.update(pageId, look)
-  } catch { /* the old picture stays, the page itself is saved */ }
-}
-
-// A new scan from pages the app made, or new pages for one that is already there.
-export const saveMade = ({ docId, name, folderId, pages, made }) =>
+export const saveAi = (pageId, ai, aiText) =>
   db.transaction('rw', db.docs, db.pages, async () => {
-    const now = Date.now()
-    if (docId && (await db.docs.get(docId))) {
-      await db.pages.where('docId').equals(docId).delete()
-      await db.docs.update(docId, { made, updatedAt: now })
-    } else docId = await db.docs.add({ name, folderId: folderId || 0, createdAt: now, updatedAt: now, made })
-    const ids = await db.pages.bulkAdd(pages.map((p, order) => ({ ...p, docId, order, made: true, filter: 'original', rotation: 0, aiText: allText(p.ai.items) })), { allKeys: true })
-    return { docId, ids }
+    await db.pages.update(pageId, { ai, aiText })
+    await touch((await db.pages.get(pageId)).docId)
   })
-
-export const saveFormat = (format) => { const now = Date.now(); return db.formats.add({ ...format, createdAt: now, updatedAt: now }) }
-export const renameFormat = (id, name) => db.formats.update(id, { name, updatedAt: Date.now() })
 export const markChecked = (pageId, ai) =>
   saveAi(pageId, { ...ai, checked: true, items: ai.items.map((t) => (t.unsure ? { ...t, unsure: [] } : t)) }, allText(ai.items))
 

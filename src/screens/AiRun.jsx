@@ -65,9 +65,7 @@ export default function AiRun() {
           await saveAi(p.id, ai, allText(ai.items))
           done.current.push(p.id)
         }
-        const next = q.get('next')
-        const first = done.current[0]
-        go(first ? (next === 'format' ? `/format/${first}` : `/compare/${first}${next ? `?next=${next}` : ''}`) : `/doc/${id}`, { replace: true, state: { note: skipNote(skipped.current) } })
+        go(done.current.length ? `/compare/${done.current[0]}` : `/doc/${id}`, { replace: true, state: { note: skipNote(skipped.current) } })
       } catch (e) {
         if (stop.signal.aborted) return
         setError(e)
@@ -101,7 +99,7 @@ export default function AiRun() {
                 <p className="text-[15px] leading-normal text-muted">{error.message}</p>
               </div>
               {error.kind === 'key' && !/not allowed/.test(error.message)
-                ? <Button onClick={() => go(`/settings?from=${encodeURIComponent(`/ai/${id}?pages=${left.join()}${q.get('next') ? `&next=${q.get('next')}` : ''}`)}`)}>Open Settings</Button>
+                ? <Button onClick={() => go(`/settings?from=${encodeURIComponent(`/ai/${id}?pages=${left.join()}`)}`)}>Open Settings</Button>
                 : (
                   <>
                     <Select label="Model" value={model} onChange={pickModel}>{getModels().map((m) => <option key={m}>{m}</option>)}</Select>

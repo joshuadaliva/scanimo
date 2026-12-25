@@ -17,10 +17,9 @@ export default function Document() {
   const go = useNavigate()
   const data = useLiveQuery(async () => ({ doc: await db.docs.get(id), pages: await pagesOf(id) }), [id])
   const [order, setOrder] = useState(null) // keeps the new order on screen while it saves
-  const arrived = useLocation().state
-  const [sheet, setSheet] = useState(arrived?.export ? { kind: 'export' } : null)
+  const [sheet, setSheet] = useState(null)
   const [error, setError] = useState('')
-  const [note, setNote] = useState(arrived?.note) // such as pages the AI scan skipped
+  const [note, setNote] = useState(useLocation().state?.note) // pages the AI scan skipped
   const sel = useSelection()
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
@@ -34,17 +33,12 @@ export default function Document() {
   const { doc } = data
   const pages = order ? order.map((k) => data.pages.find((p) => p.id === k)).filter(Boolean) : data.pages
   const ids = pages.map((p) => p.id)
-  const close = () => {
-    setSheet(null)
-    if (arrived?.export) go(`/doc/${id}`, { replace: true, state: null }) // so it does not open again after a refresh
-  }
+  const close = () => setSheet(null)
   const at = sheet?.pageId ? ids.indexOf(sheet.pageId) : -1
   const page = pages[at]
   const chosen = ids.filter((x) => sel.ids.includes(x))
   const aiReady = keyWorks()
-  const target = pages.filter((p) => !sel.on || chosen.includes(p.id)) // the pages "Scan with AI" is for
-  const scans = target.filter((p) => !p.made)
-  const aiPath = `/ai/${id}${sel.on || scans.length < pages.length ? `?pages=${scans.map((p) => p.id).join()}` : ''}`
+  const aiPath = `/ai/${id}${sel.on ? `?pages=${chosen.join()}` : ''}`
 
   const arrange = (from, to) => {
     const next = arrayMove(ids, from, to)
@@ -96,14 +90,13 @@ export default function Document() {
       <div className="safe-bottom fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface px-5 pt-3.5">
         {!aiReady && <div className="mx-auto mb-3 max-w-xl"><KeyNotice from={sel.on && chosen.length ? aiPath : `/doc/${id}`} /></div>}
         <div className={`mx-auto flex max-w-xl ${sel.on ? 'gap-2' : 'gap-2.5'}`}>
-          <Button icon="marker" look="marker" className={`${sel.on ? 'flex-[1.4] gap-1.5 px-2 text-[15px]' : 'flex-[1.4]'} ${aiReady ? '' : OFF}`} disabled={!aiReady || (sel.on ? !chosen.length : !pages.length)} onClick={() => setSheet({ kind: 'ai' })}>Scan with AI</Button>
+          <Button icon="marker" look="marker" className={`${sel.on ? 'flex-[1.4] gap-1.5 px-2 text-[15px]' : 'flex-[1.4]'} ${aiReady ? '' : OFF}`} disabled={!aiReady || (sel.on ? !chosen.length : !pages.length)} onClick={() => go(aiPath)}>Scan with AI</Button>
           <Button icon="share" className={sel.on ? 'flex-1 gap-1.5 px-2 text-[15px]' : 'flex-1'} disabled={sel.on ? !chosen.length : !pages.length} onClick={() => setSheet({ kind: 'export', chosen: sel.on ? chosen : ids })}>Export</Button>
           {sel.on && <IconButton icon="trash" label="Delete selected pages" disabled={!chosen.length} className="h-14 w-12 bg-[#b42318] text-white" onClick={() => setSheet({ kind: 'deleteMany' })} />}
         </div>
       </div>
 
-      {sheet?.kind === 'export' && <ExportSheet doc={doc} pages={pages} start={sheet.chosen || ids} onClose={close} />}
-      {sheet?.kind === 'ai' && <AiSheet docId={id} pages={pages} target={target} rebuild={scans.length ? aiPath : ''} onClose={close} />}
+      {sheet?.kind === 'export' && <ExportSheet doc={doc} pages={pages} start={sheet.chosen} onClose={close} />}
       {sheet?.kind === 'rename' && (
         <NameSheet title="Rename scan" label="Name" value={doc.name} onClose={close} onSave={async (name) => { await updateDoc(id, { name }); close() }} />
       )}
@@ -114,8 +107,8 @@ export default function Document() {
             {page.ai
               ? <MenuItem icon="marker" onClick={() => go(`/compare/${page.id}`)}>Open AI page</MenuItem>
               : <MenuItem icon="marker" disabled={!aiReady} onClick={() => go(`/ai/${id}?pages=${page.id}`)}>Scan this page with AI</MenuItem>}
-            {!page.made && <MenuItem icon="crop" onClick={() => { close(); edit(page, at + 1) }}>Edit corners, filter or rotation</MenuItem>}
-            {!page.made && <MenuItem icon="camera" onClick={() => go(`/camera?doc=${id}&page=${page.id}`)}>{page.ai ? 'Retake (removes the AI page)' : 'Retake'}</MenuItem>}
+            <MenuItem icon="crop" onClick={() => { close(); edit(page, at + 1) }}>Edit corners, filter or rotation</MenuItem>
+            <MenuItem icon="camera" onClick={() => go(`/camera?doc=${id}&page=${page.id}`)}>{page.ai ? 'Retake (removes the AI page)' : 'Retake'}</MenuItem>
             <MenuItem icon="prev" disabled={at === 0} onClick={() => { arrange(at, at - 1); close() }}>Move earlier</MenuItem>
             <MenuItem icon="next" disabled={at === pages.length - 1} onClick={() => { arrange(at, at + 1); close() }}>Move later</MenuItem>
             <MenuItem icon="trash" danger onClick={() => setSheet({ kind: 'delete', pageId: page.id })}>Delete page</MenuItem>
@@ -141,53 +134,6 @@ export default function Document() {
       )}
       <Notice onClose={() => { setError(''); setNote('') }}>{error || note}</Notice>
     </div>
-  )
-}
-
-// "What should AI do?" and, when it needs one page of many, which one.
-function AiSheet({ docId, pages, target, rebuild, onClose }) {
-  const go = useNavigate()
-  const [task, setTask] = useState('') // waiting for a page: 'format' | 'merge'
-  const start = (what, page) => {
-    // A page the AI has read already does not go to the AI again.
-    if (!page.ai) return go(`/ai/${docId}?pages=${page.id}&next=${what}`)
-    const unsure = !page.ai.checked && page.ai.items.some((t) => t.unsure?.length || t.blank)
-    if (what === 'merge' && unsure && !page.made) return go(`/compare/${page.id}?next=merge`)
-    go(`/${what}/${page.id}`)
-  }
-  const one = (what) => (target.length === 1 ? start(what, target[0]) : setTask(what))
-  const row = (icon, title, text, onClick, off) => (
-    <button key={title} type="button" disabled={off} onClick={onClick} className="flex min-h-17 w-full items-center gap-3.5 rounded-2xl px-1 text-left disabled:opacity-45">
-      <span className="flex size-12 shrink-0 items-center justify-center rounded-[14px] bg-tint text-accent"><Icon name={icon} /></span>
-      <span className="flex min-w-0 flex-col gap-0.5"><strong className="text-base">{title}</strong><span className="text-sm text-muted">{text}</span></span>
-    </button>
-  )
-  if (task) {
-    return (
-      <Sheet title={task === 'merge' ? 'Which page gets copies?' : 'Copy the format of which page?'} onClose={onClose}>
-        <div className="grid max-h-[60dvh] grid-cols-3 gap-3 overflow-y-auto p-1">
-          {target.map((p) => {
-            const n = pages.indexOf(p) + 1
-            return (
-              <button key={p.id} type="button" aria-label={`Page ${n}`} onClick={() => start(task, p)} className="flex flex-col gap-1.5 text-sm font-bold">
-                <span className="flex aspect-[1/1.3] w-full items-center justify-center overflow-hidden rounded-lg bg-mat ring-1 ring-line"><BlobImage blob={p.thumb} alt="" className="size-full object-contain" /></span>
-                Page {n}
-              </button>
-            )
-          })}
-        </div>
-      </Sheet>
-    )
-  }
-  return (
-    <Sheet title="What should AI do?" onClose={onClose}>
-      <div className="flex flex-col gap-1">
-        {row('scan', target.length > 1 ? 'Rebuild these pages' : 'Rebuild this page', rebuild ? 'Same text, same look' : 'This page is not a scan', () => go(rebuild), !rebuild)}
-        {row('tpl', 'Put it in a template', 'Letter, report, list and more', () => go(`/template/${docId}?pages=${target.map((p) => p.id).join()}`))}
-        {row('look', 'Copy its format', 'Use the look for your own text', () => one('format'))}
-        {row('copies', 'Make copies', 'One page, a list of names', () => one('merge'))}
-      </div>
-    </Sheet>
   )
 }
 
@@ -283,7 +229,7 @@ function ExportSheet({ doc, pages, start, onClose }) {
           )}
         </div>
       )}
-      {chosen.some((p) => p.ai && !p.made) && format !== 'docx' && tabs('Version', [[true, 'AI page'], [false, 'Original scan']], useAi, setUseAi)}
+      {hasAi && format !== 'docx' && tabs('Version', [[true, 'AI page'], [false, 'Original scan']], useAi, setUseAi)}
       {hasAi && (useAi || format === 'docx') && noAi.length > 0 && (
         <p className="text-sm leading-normal text-muted">{list(noAi).replace('p', 'P')} {noAi.length > 1 ? 'have no AI version, so their scans are' : 'has no AI version, so its scan is'} used{format === 'docx' ? ' as a picture' : ''}.</p>
       )}

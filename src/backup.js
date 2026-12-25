@@ -5,14 +5,8 @@ import { makeZip, readZip } from './zip'
 const BLOBS = ['original', 'result', 'thumb']
 
 export async function makeBackup(onProgress) {
-  const [folders, docs, pages, formats] = await Promise.all([db.folders.toArray(), db.docs.toArray(), db.pages.toArray(), db.formats.toArray()])
+  const [folders, docs, pages] = await Promise.all([db.folders.toArray(), db.docs.toArray(), db.pages.toArray()])
   const files = []
-  const saved = formats.map((f) => ({ ...f, items: f.items.map((t) => {
-    if (!t.blob) return t
-    const name = `templates/${f.id}-${t.id}.jpg`
-    files.push([name, t.blob])
-    return { ...t, blob: name }
-  }) }))
   const list = pages.map((p) => {
     const out = { ...p }
     const base = `pages/${p.docId}-${p.id}`
@@ -27,7 +21,7 @@ export async function makeBackup(onProgress) {
     }
     return out
   })
-  const data = { app: 'scanimo', version: 1, madeAt: Date.now(), folders, docs, pages: list, formats: saved }
+  const data = { app: 'scanimo', version: 1, madeAt: Date.now(), folders, docs, pages: list }
   const blob = await makeZip([['scanimo.json', JSON.stringify(data)], ...files], 'application/zip', onProgress)
   const d = new Date()
   const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
@@ -47,7 +41,7 @@ export async function restoreBackup(file) {
     if (!b) throw new Error('A page is missing in this backup. Nothing was restored from it.')
     return new Blob([await b.arrayBuffer()], { type: 'image/jpeg' })
   }
-  const count = { added: 0, updated: 0, same: 0, templates: 0 }
+  const count = { added: 0, updated: 0, same: 0 }
   const here = await db.folders.toArray()
   const folderOf = new Map()
   for (const f of data.folders || []) {
@@ -75,14 +69,6 @@ export async function restoreBackup(file) {
       await db.pages.bulkAdd(pages.map((p) => ({ ...p, docId })))
     })
     count[old ? 'updated' : 'added']++
-  }
-  // Older backups have no templates.
-  for (const { id, ...f } of Array.isArray(data.formats) ? data.formats : []) {
-    const old = await db.formats.filter((x) => x.createdAt === f.createdAt).first()
-    if (old && old.updatedAt >= f.updatedAt) continue
-    const items = await Promise.all(f.items.map(async (t) => (t.blob ? { ...t, blob: await load(t.blob) } : t)))
-    await db.formats.put({ ...f, items, ...(old && { id: old.id }) })
-    count.templates++
   }
   return count
 }

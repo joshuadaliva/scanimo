@@ -19,7 +19,7 @@ export function useFonts(items) {
 export default function AiPage({ ai, marks = true, stamp, children, ...rest }) {
   return (
     <svg viewBox={`0 0 ${ai.W} ${ai.H}`} className="block size-full bg-white" {...rest}>
-      {ai.items.map((it) => (it.blank ? marks && <Blank key={it.id} it={it} /> : <Item key={it.id} it={it} marks={marks} stamp={stamp} />))}
+      {ai.items.map((it) => <Item key={it.id} it={it} marks={marks} stamp={stamp} />)}
       {children}
     </svg>
   )
@@ -31,14 +31,6 @@ function Item({ it, marks, stamp }) {
   if (it.type === 'image') return <Picture it={it} />
   return <Words it={it} marks={marks} stamp={stamp} />
 }
-
-// Something the page still needs, such as a date. Only shown in the app, never in a file.
-const Blank = ({ it }) => (
-  <g>
-    <rect x={it.x} y={it.base - it.size * 0.95} width={it.w} height={it.size * 1.3} rx="2" fill="#FFE45C" />
-    <text x={it.x + it.w / 2} y={it.base} textAnchor="middle" fill="#12192b" fontFamily={`"${FONTS[it.font].css}", "Scan Arial"`} fontSize={Math.min(it.size, (it.w * 1.7) / (it.blank.length + 1))}>{it.blank}?</text>
-  </g>
-)
 
 function Picture({ it }) {
   const url = useBlobUrl(it.blob)
