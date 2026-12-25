@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, markChecked, pagesOf } from '../db'
 import { PAPERS } from '../prefs'
@@ -10,6 +10,7 @@ import { Button, IconButton, Notice, Spinner, TopBar, useBlobUrl } from '../comp
 export default function AiCompare() {
   const pageId = Number(useParams().pageId)
   const go = useNavigate()
+  const toMerge = useSearchParams()[0].get('next') === 'merge'
   const data = useLiveQuery(async () => {
     const page = await db.pages.get(pageId)
     return { page, all: page ? await pagesOf(page.docId) : [] }
@@ -25,12 +26,14 @@ export default function AiCompare() {
   if (!data) return null
   if (data.page?.id === pageId && !ai) return <Navigate to={`/doc/${data.page.docId}`} replace />
   if (!page) return data.page ? null : <Navigate to="/" replace />
+  if (page.made) return <Navigate to={`/made/${pageId}`} replace />
 
   const unsure = ai.checked ? [] : ai.items.flatMap((t) => (t.unsure || []).map((word) => ({ word, id: t.id })))
   const n = data.all.findIndex((p) => p.id === pageId) + 1
-  const next = data.all.find((p) => p.id !== pageId && p.ai && !p.ai.checked)
+  const next = data.all.find((p) => p.id !== pageId && p.ai && !p.made && !p.ai.checked)
   async function good() {
     await markChecked(pageId, ai)
+    if (toMerge) return go(`/merge/${pageId}`, { replace: true })
     if (next) { setSplit(50); go(`/compare/${next.id}`, { replace: true }) } else go(`/doc/${page.docId}`)
   }
 

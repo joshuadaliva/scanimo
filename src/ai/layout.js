@@ -1,5 +1,6 @@
 // One layout for the screen, the JPG and the PDF, so all three look the same.
 // Units are points. A text item: { x, w, base, lh, size, text, font, bold, italic, underline, align, color, cell, unsure }
+// More, on pages made from a template: blank = what still has to be filled in, more = the paragraph goes on, on the next page.
 // base = baseline of the first line, lh = distance between lines.
 
 export const FONTS = {
@@ -81,7 +82,7 @@ export function layout(item) {
     const wide = runs.reduce((n, r) => n + measure(r.t, item.font, r.bold, r.italic), 0) * item.size
     const gaps = runs.reduce((n, r) => n + r.t.split(' ').length - 1, 0)
     // Stretch the spaces of a justified line, except the last one.
-    const stretch = item.align === 'justify' && i < lines.length - 1 && gaps && wide > item.w * 0.75 ? (item.w - wide) / gaps : 0
+    const stretch = item.align === 'justify' && (i < lines.length - 1 || item.more) && gaps && wide > item.w * 0.75 ? (item.w - wide) / gaps : 0
     let x = item.x
     if (item.align === 'center') x += (item.w - wide) / 2
     if (item.align === 'right') x += item.w - wide
@@ -118,6 +119,7 @@ export function unsureMarks(item) {
 export function bounds(item) {
   if (item.type === 'line') return { x: Math.min(item.x1, item.x2) - 3, y: Math.min(item.y1, item.y2) - 3, w: Math.abs(item.x2 - item.x1) + 6, h: Math.abs(item.y2 - item.y1) + 6 }
   if (item.type !== 'text') return { x: item.x, y: item.y, w: item.w, h: item.h }
+  if (item.blank) return { x: item.x - 3, y: item.base - item.size * 0.95, w: item.w + 6, h: item.size * 1.3 }
   const segs = layout(item)
   const x = segs.length ? Math.min(...segs.map((s) => s.x)) : item.x
   const r = segs.length ? Math.max(...segs.map((s) => s.x + s.w)) : item.x + 40

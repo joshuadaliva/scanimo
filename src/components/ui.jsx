@@ -38,6 +38,9 @@ const PATHS = {
   aligncenter: 'M4 6h16M7 12h10M6 18h12',
   alignright: 'M4 6h16M10 12h10M7 18h13',
   chevron: 'M7 10l5 5 5-5',
+  tpl: 'M4 4h16v5H4zM4 13h7v7H4zM15 13h5v7h-5z',
+  look: 'M5 4h11a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M17 6.500h3V12h-9v3M9.500 15h3v5h-3z',
+  copies: 'M8 8h12v12H8zM16 8V4H4v12h4',
   zoom: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0M20 20l-3.500-3.500M11 8v6M8 11h6',
 }
 
@@ -234,6 +237,28 @@ export function Select({ label, value, onChange, children, className = '' }) {
         <Icon name="chevron" size={18} className="pointer-events-none absolute top-3.75 right-3 text-muted" />
       </span>
     </label>
+  )
+}
+
+// Two or three choices next to each other: [value, text]
+export function Tabs({ label, options, value, onChange }) {
+  return (
+    <div role="group" aria-label={label} className="flex gap-1 rounded-2xl border border-line bg-surface p-[5px]">
+      {options.map(([v, text]) => (
+        <button key={v} type="button" aria-pressed={v === value} onClick={() => onChange(v)}
+          className={`h-11 flex-1 rounded-[11px] text-[15px] ${v === value ? 'bg-ink font-bold text-surface' : 'font-semibold'}`}>{text}</button>
+      ))}
+    </div>
+  )
+}
+
+export const Marked = ({ children }) => <span className="bg-marker px-1 text-[#12192b]">{children}</span>
+export function Heading({ children, text }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <h2 className="text-[26px] leading-tight font-extrabold tracking-tight">{children}</h2>
+      {text && <p className="text-[15px] leading-normal text-muted">{text}</p>}
+    </div>
   )
 }
 

@@ -5,6 +5,17 @@ import { FONTS, layout, loadFonts, styleFile } from './layout'
 const rgbOf = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255)
 const DASH = { dashed: [5, 3], dotted: [1, 2] }
 
+// The same logo on 40 copies goes into the file only one time.
+export function onlyOnce() {
+  const list = []
+  return async (blob, make) => {
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    let hit = list.find((x) => x.bytes.length === bytes.length && x.bytes.every((v, i) => v === bytes[i]))
+    if (!hit) list.push(hit = { bytes, made: await make(bytes) })
+    return hit.made
+  }
+}
+
 export async function aiPdf(pages) {
   const [{ BlendMode, PDFDocument, rgb }, fontkit] = await Promise.all([import('pdf-lib'), import('@pdf-lib/fontkit')])
   const pdf = await PDFDocument.create()
@@ -12,6 +23,8 @@ export async function aiPdf(pages) {
   const fonts = {}
   const missing = new Set()
   const color = (c) => rgb(...rgbOf(c))
+  const seen = onlyOnce()
+  const picture = (blob) => seen(blob, async (bytes) => pdf.embedJpg(bytes))
 
   async function getFont(font, bold, italic) {
     const url = styleFile(font, bold, italic)
@@ -45,7 +58,7 @@ export async function aiPdf(pages) {
       } else if (it.type === 'line') {
         page.drawLine({ start: { x: it.x1, y: H - it.y1 }, end: { x: it.x2, y: H - it.y2 }, thickness: it.width, color: color(it.color), dashArray: DASH[it.style] })
       } else if (it.type === 'image') {
-        page.drawImage(await pdf.embedJpg(await it.blob.arrayBuffer()), { x: it.x, y: H - it.y - it.h, width: it.w, height: it.h, blendMode: it.kind === 'photo' ? undefined : BlendMode.Multiply })
+        page.drawImage(await picture(it.blob), { x: it.x, y: H - it.y - it.h, width: it.w, height: it.h, blendMode: it.kind === 'photo' ? undefined : BlendMode.Multiply })
       } else {
         for (const s of layout(it)) {
           const main = await getFont(it.font, s.bold, s.italic)
@@ -73,9 +86,9 @@ export async function aiPdf(pages) {
   return { blob: new Blob([await pdf.save()], { type: 'application/pdf' }), missing: [...missing] }
 }
 
-export async function aiJpg({ W, H, items }) {
+// k = pixels for each point. The normal size is 200 dpi.
+export async function aiJpg({ W, H, items }, k = 200 / 72, quality = 0.92) {
   await loadFonts(items)
-  const k = 200 / 72 // 200 dpi
   const c = newCanvas(W * k, H * k)
   const g = c.getContext('2d')
   g.scale(k, k)
@@ -108,5 +121,5 @@ export async function aiJpg({ W, H, items }) {
       }
     }
   }
-  return new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.92))
+  return new Promise((ok) => c.toBlob(ok, 'image/jpeg', quality))
 }

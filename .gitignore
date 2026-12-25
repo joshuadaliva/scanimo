@@ -1,4 +1,47 @@
-node_modules
-dist
+# Installed packages (npm install brings them back)
+node_modules/
+
+# Made by the build
+dist/
+dist-ssr/
+*.tsbuildinfo
+
+# Copied from node_modules by scripts/copy-opencv.mjs
 public/opencv.js
+
+# Keys and passwords: never on GitHub
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Private scans: Scanimo backups and exported files left in the main folder
+*backup*.zip
+/*.pdf
+/*.docx
+
+# Test results
+coverage/
+test-results/
+playwright-report/
+
+# Logs and temporary files
+*.log
+*.tmp
+.cache/
+.vite/
+
+# Settings of this computer only
+.vercel/
+.claude/settings.local.json
+.vscode/
+.idea/
+
+# Promo video files
+promo/
+
+# Files made by Windows and Mac
 .DS_Store
+Thumbs.db
+Desktop.ini

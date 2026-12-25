@@ -13,6 +13,12 @@ import AiSetup from './screens/AiSetup'
 import AiRun from './screens/AiRun'
 import AiCompare from './screens/AiCompare'
 import AiEdit from './screens/AiEdit'
+import Templates from './screens/Templates'
+import CopyFormat from './screens/CopyFormat'
+import AddText from './screens/AddText'
+import FillRun from './screens/FillRun'
+import MadeCheck from './screens/MadeCheck'
+import Merge from './screens/Merge'
 
 applyTheme()
 
@@ -28,6 +34,13 @@ createRoot(document.getElementById('root')).render(
       <Route path="/ai/:id/run" element={<AiRun />} />
       <Route path="/compare/:pageId" element={<AiCompare />} />
       <Route path="/edit/:pageId" element={<AiEdit />} />
+      <Route path="/templates" element={<Templates />} />
+      <Route path="/template/:id" element={<Templates />} />
+      <Route path="/format/:pageId" element={<CopyFormat />} />
+      <Route path="/write/:formatId" element={<AddText />} />
+      <Route path="/fill" element={<FillRun />} />
+      <Route path="/made/:pageId" element={<MadeCheck />} />
+      <Route path="/merge/:pageId" element={<Merge />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

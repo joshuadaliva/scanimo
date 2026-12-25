@@ -27,6 +27,7 @@ export default function Settings() {
   const [paper, pickPaper] = useState(getPaper)
   const [test, setTest] = useState(null) // { busy } | { ok, text }
   const ready = keyWorks()
+  const saved = useLiveQuery(() => db.formats.count())
 
   async function check() {
     const tested = key.trim()
@@ -80,6 +81,14 @@ export default function Settings() {
           {from && <Button look="marker" icon="marker" className={ready ? '' : OFF} disabled={!ready} onClick={() => go(from, { replace: true })}>{from.startsWith('/doc/') ? 'Back to your scan' : 'Back to Scan with AI'}</Button>}
         </Section>
 
+        <Section title="Templates">
+          <button type="button" onClick={() => go('/templates')} className="flex min-h-16 w-full items-center gap-3.5 rounded-2xl border border-line bg-surface px-4 py-2.5 text-left">
+            <span className="text-accent"><Icon name="tpl" /></span>
+            <span className="flex flex-1 flex-col gap-0.5"><strong className="text-[15px]">My templates</strong><span className="text-[13px] text-muted">{saved ? `${plural(saved, 'format')} copied from your papers` : 'Formats you copy from a paper are kept here'}</span></span>
+            <Icon name="next" size={18} className="text-muted" />
+          </button>
+        </Section>
+
         <Section title="Theme">
           <div className="flex gap-1 rounded-2xl border border-line bg-surface p-[5px]">
             {[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Auto']].map(([id, text]) => (
@@ -106,6 +115,7 @@ const size = (b) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Mat
 function Files() {
   const picker = useRef()
   const count = useLiveQuery(() => db.docs.count())
+  const formats = useLiveQuery(() => db.formats.count()) || 0
   const [used, setUsed] = useState(0)
   const [busy, setBusy] = useState('') // '' | 'backup' | 'restore'
   const [part, setPart] = useState(0)
@@ -129,7 +139,7 @@ function Files() {
     setBusy('restore'); setNote(null)
     try {
       const r = await restoreBackup(f)
-      const said = [r.added && `${plural(r.added, 'scan')} restored`, r.updated && `${plural(r.updated, 'scan')} updated`, r.same && `${plural(r.same, 'scan')} already here`].filter(Boolean)
+      const said = [r.added && `${plural(r.added, 'scan')} restored`, r.updated && `${plural(r.updated, 'scan')} updated`, r.same && `${plural(r.same, 'scan')} already here`, r.templates && `${plural(r.templates, 'template')} restored`].filter(Boolean)
       setNote({ ok: true, text: said.length ? `${said.join(', ')}.` : 'This backup has no scans.' })
     } catch (e) {
       setNote({ text: e.name === 'QuotaExceededError' ? 'This phone is out of space, so the restore stopped. The scans restored so far are kept.' : e.message })
@@ -146,7 +156,7 @@ function Files() {
   return (
     <>
       <div className="divide-y divide-line rounded-2xl border border-line bg-surface">
-        {row('backup', 'down', 'Back up', busy === 'backup' ? `Packing ${Math.round(part * 100)}%` : count ? `${plural(count, 'scan')}, about ${size(used)}, in one file` : 'No scans to back up yet', backup, !count)}
+        {row('backup', 'down', 'Back up', busy === 'backup' ? `Packing ${Math.round(part * 100)}%` : count || formats ? `${[count && plural(count, 'scan'), formats && plural(formats, 'template')].filter(Boolean).join(' and ')}, about ${size(used)}, in one file` : 'No scans to back up yet', backup, !count && !formats)}
         {row('restore', 'up', 'Restore', busy === 'restore' ? 'Adding your scans' : 'Adds scans from a backup. Nothing here is deleted', () => picker.current.click())}
       </div>
       {file && (

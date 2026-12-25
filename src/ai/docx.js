@@ -2,6 +2,7 @@
 import { newCanvas, readPhoto } from '../cv'
 import { makeZip } from '../zip'
 import { FONTS, lineWidths, loadFonts, measure, parse, plain } from './layout'
+import { onlyOnce } from './files'
 
 const tw = (pt) => Math.round(pt * 20) // twips
 const emu = (pt) => Math.round(pt * 12700)
@@ -301,6 +302,7 @@ export async function aiDocx(pages) {
   shapeId = 0
   const media = []
   const addMedia = (blob, ext) => { media.push([`word/media/image${media.length + 1}.${ext}`, blob]); return `rIdImg${media.length}` }
+  const once = onlyOnce()
   let body = ''
 
   for (let n = 0; n < pages.length; n++) {
@@ -315,7 +317,7 @@ export async function aiDocx(pages) {
       margin = { l: 36, r: 36, t: 36, b: 36 }
     } else {
       ;({ W, H } = p.ai)
-      const { items } = p.ai
+      const items = p.ai.items.filter((t) => !t.blank) // places nobody filled in stay empty
       await loadFonts(items)
       const all = items.filter((t) => t.type === 'text')
       const tables = (p.ai.tables || []).map((t) => (t.border !== 'none' && !items.some((i) => i.type === 'line' && i.table === t.id) ? { ...t, border: 'none' } : t))
@@ -441,7 +443,7 @@ export async function aiDocx(pages) {
       margin = { l, r: W - r, t: start, b: Math.max(4, Math.min(36, H - rest.y - 40)) } // room at the end, so a line more does not start a new page
 
       for (const it of items) {
-        if (it.type === 'image') floats += picture(it, it.kind === 'photo' ? addMedia(it.blob, 'jpg') : addMedia(await seeThrough(it.blob), 'png'), true)
+        if (it.type === 'image') floats += picture(it, await once(it.blob, async () => (it.kind === 'photo' ? addMedia(it.blob, 'jpg') : addMedia(await seeThrough(it.blob), 'png'))), true)
         else if ((it.type === 'line' || it.type === 'box') && !(it.table && tables.length) && !placed.has(it)) floats += shape(it)
       }
     }

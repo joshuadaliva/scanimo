@@ -14,6 +14,12 @@ function Toggle({ title, text, on, onChange }) {
   )
 }
 
+// AI reads the page first, then the person goes on with one of these.
+const NEXT = {
+  format: 'AI reads the page once to learn its look. Then you add your own text.',
+  merge: 'AI reads the page once. Then you tap the words that change in each copy.',
+}
+
 export default function AiSetup() {
   const id = Number(useParams().id)
   const q = useSearchParams()[0]
@@ -33,8 +39,9 @@ export default function AiSetup() {
   const n = chosen.length
   const what = only.length && n === 1 ? `page ${data.pages.indexOf(chosen[0]) + 1}` : `${n} ${n === 1 ? 'page' : 'pages'}`
   const ready = keyWorks()
+  const next = NEXT[q.get('next')] ? q.get('next') : ''
   const start = () => {
-    const q = new URLSearchParams({ paper, fonts: fonts ? 1 : 0, images: images ? 1 : 0, pages: chosen.map((p) => p.id).join() })
+    const q = new URLSearchParams({ paper, fonts: fonts ? 1 : 0, images: images ? 1 : 0, pages: chosen.map((p) => p.id).join(), ...(next && { next }) })
     go(`/ai/${id}/run?${q}`, { replace: true })
   }
 
@@ -44,7 +51,7 @@ export default function AiSetup() {
       <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-5 px-5 pt-3 pb-6">
         <div className="flex flex-col gap-2">
           <h2 className="text-[26px] leading-tight font-extrabold tracking-tight">Pick your <span className="bg-marker px-1 text-[#12192b]">paper size</span></h2>
-          <p className="text-[15px] leading-normal text-muted">AI rebuilds the page as real text, laid out like the original paper.</p>
+          <p className="text-[15px] leading-normal text-muted">{NEXT[next] || 'AI rebuilds the page as real text, laid out like the original paper.'}</p>
         </div>
         <PaperPicker papers={PAPERS} value={paper} onChange={setPaper} />
         <div className="divide-y divide-line rounded-2xl border border-line bg-surface">
@@ -62,7 +69,7 @@ export default function AiSetup() {
       </main>
       <div className="safe-bottom sticky bottom-0 bg-ground px-5 pt-3">
         <div className="mx-auto flex max-w-xl flex-col gap-3">
-          {!ready && <KeyNotice from={`/ai/${id}${only.length ? `?pages=${only.join()}` : ''}`} />}
+          {!ready && <KeyNotice from={`/ai/${id}${only.length ? `?pages=${only.join()}${next && `&next=${next}`}` : ''}`} />}
           <Button look="marker" icon="marker" className={ready ? '' : OFF} disabled={!ready} onClick={start}>{`${redo ? 'Redo' : 'Scan'} ${what} with AI`}</Button>
         </div>
       </div>
