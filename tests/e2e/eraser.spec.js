@@ -5,7 +5,8 @@ const MARK = [0.2, 0.8]
 const preview = (page) => page.getByRole('img', { name: 'Page preview' })
 // The place on the screen of a place on the page (0..1), also when the page is turned
 async function spot(page, x, y, turn = 0) {
-  const b = await preview(page).boundingBox()
+  let b
+  await expect.poll(async () => (b = await preview(page).boundingBox())).not.toBe(null)
   const [a, c] = turn === 90 ? [1 - y, x] : [x, y]
   return [b.x + a * b.width, b.y + c * b.height]
 }
@@ -86,6 +87,7 @@ test('from the editor, then another look and other corners: the mark stays away'
   await button(page, 'Page 1 options').click()
   await button(page, 'Edit corners, filter or rotation').click()
   await button(page, 'Erase marks').click()
+  await expect(page).toHaveURL(/erase/) // the editor has a preview too
   await expect(preview(page)).toBeVisible()
   await rub(page, await spot(page, ...MARK))
   await button(page, 'Done').click()

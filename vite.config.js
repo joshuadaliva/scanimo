@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  define: { __BUILT__: Date.now() }, // shown in Settings and after an update
   plugins: [
     react(),
     tailwindcss(),

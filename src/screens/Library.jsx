@@ -5,6 +5,7 @@ import { db, deleteDoc, deleteFolder, pagesOf, updateDoc } from '../db'
 import { usePhotoUpload } from '../upload'
 import { Mark, SelectHeader, useHold, useSelection } from '../select'
 import AiBanner from '../components/AiBanner'
+import News from '../components/News'
 import { AiTag, BlobImage, BottomNav, Button, ConfirmSheet, Icon, IconButton, MenuItem, NameSheet, Notice, Sheet } from '../components/ui'
 
 const pagesText = (n) => `${n} ${n === 1 ? 'page' : 'pages'}`
@@ -60,6 +61,7 @@ export default function Library() {
       <>
         <main className="flex min-h-dvh flex-col px-5 pt-6 pb-28">
           <h1 className="mx-auto w-full max-w-3xl text-[26px] leading-8 font-extrabold tracking-tight">My scans</h1>
+          <div className="mt-4 empty:hidden"><News used={false} /></div>
           <div className="flex flex-1 flex-col items-center justify-center gap-5">
             <EmptyArt />
             <div className="flex flex-col gap-1 text-center">
@@ -86,6 +88,7 @@ export default function Library() {
           <h1 className="text-3xl font-extrabold tracking-tight">My scans</h1>
           <IconButton icon="image" label="Upload a photo" className="-mr-2" disabled={upload.busy} onClick={() => fileRef.current.click()} />
         </div>
+        {!sel.on && <News used />}
         {!sel.on && <AiBanner />}
         <label className="flex h-[50px] items-center gap-2.5 rounded-[14px] border border-line bg-surface px-3.5 focus-within:border-accent">
           <Icon name="search" size={20} className="text-muted" />

@@ -5,8 +5,9 @@ const DARK = 170 // darker than this is ink
 
 // areas: { x0, y0, x1, y1, h }. h = height of one printed line, 0 for a drawn line.
 // sure: pixels that have the color of the pen, from tracePen.
-export function cleanInk(img, areas, kind = 'signature', sure = null) {
-  if (sure && areas.length) return cleanBlack(img, areas, sure)
+// report: `lost` is set when the pen could not be told apart from the words, or when a stroke could not be followed into them.
+export function cleanInk(img, areas, kind = 'signature', sure = null, report = {}) {
+  if (sure && areas.length) return cleanBlack(img, areas, sure, report)
   const d = img.data
   const isColored = (i) => {
     const hi = Math.max(d[i], d[i + 1], d[i + 2])
@@ -22,7 +23,7 @@ export function cleanInk(img, areas, kind = 'signature', sure = null) {
   }
   if (!ink || !areas.length) return 'none'
   // A black stamp has printed letters of its own, so only its color can tell it apart.
-  if (colored / ink < 0.12) return kind === 'stamp' ? 'none' : cleanBlack(img, areas)
+  if (colored / ink < 0.12) return kind === 'stamp' ? 'none' : cleanBlack(img, areas, null, report)
   for (const a of areas) {
     // A bit more room around words: color shows what is pen, so nothing is lost.
     const px = a.h ? 0.004 * (img.pageW || 0) : 0
@@ -59,7 +60,7 @@ export function pieces(w, h, ok) {
 
 // A black pen has the same color as print, so it is told apart by where it goes:
 // a pen stroke comes from outside the printed words, a letter stays inside them.
-function cleanBlack({ data: d, width: w, height: h }, areas, sure) {
+function cleanBlack({ data: d, width: w, height: h }, areas, sure, report) {
   const n = w * h
   const ink = new Uint8Array(n)
   for (let i = 0; i < n; i++) ink[i] = Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) < DARK ? 1 : 0
@@ -94,7 +95,10 @@ function cleanBlack({ data: d, width: w, height: h }, areas, sure) {
     mixed.push(all)
   }
   // The pen could not be found: a double name is better than a lost signature.
-  if ((!penSize && !sure?.some(Boolean)) || (!mixed.length && !print.length)) return 'none'
+  if ((!penSize && !sure?.some(Boolean)) || (!mixed.length && !print.length)) {
+    report.lost = print.length > 0
+    return 'none'
+  }
 
   // Half the width of the pen line
   const across = (i, step) => {
@@ -181,6 +185,7 @@ function cleanBlack({ data: d, width: w, height: h }, areas, sure) {
         follow(g)
         // The way went along a black letter instead of the pen: stop where the color ends.
         if (sure) while (path.length && !hasColor(path.at(-1))) path.pop()
+        if (!sure && (path.length * 1.5) / R < 4) report.lost = true
         if (!sure || path.filter(hasColor).length > path.length * 0.4) path.forEach(draw)
         else exits.length = before
       }
@@ -205,6 +210,12 @@ function cleanBlack({ data: d, width: w, height: h }, areas, sure) {
     let x0 = w, x1 = 0, y0 = h, y1 = 0
     for (const i of list) { const x = i % w, y = (i - x) / w; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
     if (Math.hypot(x1 - x0, y1 - y0) > R * 9 || !inside[list[0]]) save(list)
+  }
+  // A stroke between two lines of words went away too
+  if (!sure) for (const list of pieces(w, h, (i) => erase[i] && !inside[i])) {
+    const ys = list.map((i) => Math.floor(i / w)), xs = list.map((i) => i % w)
+    const size = (v) => v.reduce((m, k) => Math.max(m, k), 0) - v.reduce((m, k) => Math.min(m, k), Infinity)
+    if (Math.hypot(size(xs), size(ys)) > line * 0.5) report.lost = true
   }
   const white = grow(erase, 3)
   const rim = grow(pen, 2)

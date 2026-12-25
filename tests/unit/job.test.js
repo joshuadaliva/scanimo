@@ -3,14 +3,15 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 // Everything around the queue is replaced, so only the queue itself is tested.
 const pages = new Map()
 const saved = []
+const ais = []
 const calls = [] // { id, model, signal, ok, no }
-vi.mock('../../src/db', () => ({ db: { pages: { get: async (id) => pages.get(id) } }, saveAi: async (id) => { saved.push(id) } }))
-vi.mock('../../src/cv', () => ({ readPhoto: async (b) => b, toBlob: async (b) => b }))
+vi.mock('../../src/db', () => ({ db: { pages: { get: async (id) => pages.get(id) } }, saveAi: async (id, ai) => { saved.push(id); ais.push(ai) } }))
+vi.mock('../../src/cv', () => ({ readPhoto: async (b) => b, toBlob: async (b) => b, shrink: (b) => b, straighten: async (b) => { if (b.broken) throw new Error('no memory'); return b.tilted ? { ...b, size: 9 } : null } }))
 vi.mock('../../src/ai/layout', () => ({ allText: () => '' }))
 vi.mock('../../src/ai/build', () => ({ buildPage: async (reply) => { if (reply === 'empty') throw Object.assign(new Error('No text'), { kind: 'empty' }); return { items: [] } } }))
 vi.mock('../../src/ai/gemini', () => ({
   readPage: (jpg, model, signal) => new Promise((ok, no) => {
-    calls.push({ id: jpg.id, model, ok, no })
+    calls.push({ id: jpg.id, size: jpg.size, model, ok, no })
     signal.addEventListener('abort', () => no(signal.reason))
   }),
 }))
@@ -27,7 +28,7 @@ const refuse = async (id, kind) => { calls.findLast((c) => c.id === id).no(error
 
 beforeEach(() => {
   vi.useFakeTimers()
-  job.cancel(); pages.clear(); saved.length = 0; calls.length = 0
+  job.cancel(); pages.clear(); saved.length = 0; ais.length = 0; calls.length = 0
   for (let id = 1; id <= 6; id++) pages.set(id, { id, w: 10, h: 10, corners: [], rotation: 0, result: { id, size: 5 } })
 })
 afterEach(async () => { job.cancel(); await tick(); vi.useRealTimers() })
@@ -132,4 +133,17 @@ test('a new scan after a finished one starts with a clean list', async () => {
 test('note for several skipped pages', () => {
   expect(skipNote([{ n: 1, status: 'empty' }, { n: 3, status: 'empty' }, { n: 4, status: 'skipped' }, { n: 5, status: 'done' }])).toBe('Pages 1, 3 have no text, so they were skipped. Page 4 was skipped.')
   expect(skipNote([])).toBe('')
+})
+test('a tilted page: the AI gets the straight picture, it is kept to compare with, and the scan stays as it is', async () => {
+  pages.set(1, { ...pages.get(1), result: { id: 1, size: 5, tilted: true } })
+  await start(1, 2); await answer(1); await answer(2)
+  expect([1, 2].map((id) => calls.find((c) => c.id === id).size)).toEqual([9, 5])
+  expect(saved.map((id, i) => [id, ais[i].scan?.size]).sort()).toEqual([[1, 9], [2, undefined]])
+  expect(pages.get(1).result).toEqual({ id: 1, size: 5, tilted: true })
+})
+test('straightening fails: the page is read as it is', async () => {
+  pages.set(1, { ...pages.get(1), result: { id: 1, size: 5, broken: true } })
+  await start(1); await answer(1)
+  expect(statuses()).toEqual(['done'])
+  expect(calls[0].size).toBe(5)
 })

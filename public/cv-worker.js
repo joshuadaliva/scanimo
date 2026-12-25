@@ -266,8 +266,207 @@ function findShade({ raw, small, white }) {
   return shade
 }
 
+// How tilted the printed lines are, area by area, because paper is often a bit curled too.
+// list: { m, at, along, len } = the tilt of a line, where it is (-0.5..0.5 of the page), and how much it counts.
+// Gives the drift: how far a line at `at` has moved from straight at the place `along`, for a grid of places.
+const ATS = 15, ALONGS = 11
+function agree(list, shape = 1) { // shape = length / width of the page, along these lines
+  const all = list.reduce((n, q) => n + q.len, 0)
+  if (!all) return null
+  // Pieces of one long line belong together. One line alone, such as a stroke through the page, must not decide.
+  const lines = []
+  for (const q of list) {
+    const mid = q.at - q.m * q.along * shape
+    let line = lines.findIndex((l) => Math.abs(l.mid - mid) < 0.012 && Math.abs(l.m - q.m) < 0.03)
+    if (line < 0) line = lines.push({ mid, m: q.m }) - 1
+    q.line = line
+  }
+  const weigh = (some, value) => {
+    const by = new Map()
+    let sum = 0
+    for (const q of some) { const v = value(q); if (v > 0) { sum += v; by.set(q.line, (by.get(q.line) || 0) + v) } }
+    return sum - 0.7 * Math.max(0, ...by.values())
+  }
+  // The tilt that most of these lines have. A line that has another tilt does not count.
+  const common = (some, near) => {
+    let best = null
+    for (const p of some) {
+      const sum = weigh(some, (q) => q.k * (1 - Math.abs(q.m - p.m) / near))
+      if (!best || sum > best.sum) best = { m: p.m, sum }
+    }
+    if (!best) return null
+    const fit = some.filter((q) => Math.abs(q.m - best.m) < near), k = fit.reduce((n, q) => n + q.k, 0)
+    return { m: fit.reduce((n, q) => n + q.k * q.m, 0) / k, k: weigh(fit, (q) => q.k) }
+  }
+  const main = common(list.map((q) => ({ m: q.m, k: q.len, line: q.line })), 0.03).m
+  // A pen stroke across the page has another tilt than the lines right around it: leave it out.
+  const near = list.filter((q) => {
+    if (Math.abs(q.m - main) > 0.08) return false
+    const c = common(list.filter((o) => o.line !== q.line && Math.abs(o.at - q.at) < 0.12 && Math.abs(o.along - q.along) < 0.35).map((o) => ({ m: o.m, k: o.len, line: o.line })), 0.03)
+    return !c || Math.abs(c.m - q.m) < 0.045
+  })
+  // Long lines count in every area they go through.
+  const bits = near.flatMap((q) => {
+    const n = Math.max(1, Math.round(q.size / 0.1))
+    return Array.from({ length: n }, (_, i) => ({ m: q.m, at: q.at, along: q.along + ((i + 0.5) / n - 0.5) * q.size, len: q.len / n, line: q.line }))
+  })
+  const here = []
+  for (let a = 0; a < ATS; a++) for (let b = 0; b < ALONGS; b++) {
+    const at = a / (ATS - 1) - 0.5, along = b / (ALONGS - 1) - 0.5
+    const some = bits.map((q) => ({ m: q.m, line: q.line, k: q.len * Math.exp(-(((q.at - at) / 0.05) ** 2 + ((q.along - along) / 0.1) ** 2) / 2) })).filter((q) => q.k > 0.5)
+    const c = common(some, 0.018)
+    here.push(c ? { m: c.m, k: Math.min(1, c.k / (all * 0.012)) } : { m: main, k: 0 })
+  }
+  // Areas without lines follow the areas around them.
+  let tilt = here.map((q) => (q.k ? q.m : main))
+  for (let turn = 0; turn < 80; turn++) tilt = tilt.map((_, i) => {
+    const b = i % ALONGS, a = (i - b) / ALONGS, by = []
+    if (a) by.push(tilt[i - ALONGS])
+    if (a < ATS - 1) by.push(tilt[i + ALONGS])
+    if (b) by.push(tilt[i - 1])
+    if (b < ALONGS - 1) by.push(tilt[i + 1])
+    return (here[i].k * here[i].m + 0.12 * (by.reduce((n, v) => n + v, 0) / by.length)) / (here[i].k + 0.12)
+  })
+  const at = (q) => tilt[Math.round((limit(q.at, -0.5, 0.5) + 0.5) * (ATS - 1)) * ALONGS + Math.round((limit(q.along, -0.5, 0.5) + 0.5) * (ALONGS - 1))]
+  const fit = near.filter((q) => Math.abs(q.m - at(q)) < 0.016), len = fit.reduce((n, q) => n + q.len, 0)
+  // Added up from the middle to both sides
+  const mid = (ALONGS - 1) / 2, grid = new Array(tilt.length).fill(0)
+  for (let a = 0; a < ATS; a++) for (const way of [1, -1]) for (let b = mid + way; b >= 0 && b < ALONGS; b += way) {
+    const i = a * ALONGS + b
+    grid[i] = grid[i - way] + (way * (tilt[i] + tilt[i - way])) / 2 / (ALONGS - 1)
+  }
+  return { grid, main, share: len / all, len, count: new Set(fit.map((q) => q.line)).size }
+}
+function drift(grid, at, along) {
+  const a = limit((at + 0.5) * (ATS - 1), 0, ATS - 1), b = (along + 0.5) * (ALONGS - 1) // goes on in the same way outside the page
+  const i = Math.min(ATS - 2, Math.floor(a)), k = limit(Math.floor(b), 0, ALONGS - 2), fa = a - i, fb = b - k, n = i * ALONGS + k
+  return (grid[n] * (1 - fb) + grid[n + 1] * fb) * (1 - fa) + (grid[n + ALONGS] * (1 - fb) + grid[n + ALONGS + 1] * fb) * fa
+}
+
 const ops = {
   warmup: () => ({}),
+
+  // Is what is printed on this flat page tilted? Looks at table lines and lines of text.
+  // Gives how the lines run, for straighten(), or null when the page is straight or it is not clear.
+  tilt(cv, { img }) {
+    const bin = []
+    const keep = (m) => { bin.push(m); return m }
+    const { w, h } = img, short = Math.min(w, h)
+    const done = (r) => { bin.forEach((m) => m.delete()); return r }
+    const gray = keep(new cv.Mat()), ink = keep(new cv.Mat()), hough = keep(new cv.Mat())
+    cv.cvtColor(keep(toMat(cv, img)), gray, cv.COLOR_RGBA2GRAY)
+    cv.adaptiveThreshold(gray, ink, 255, cv.ADAPTIVE_THRESH_MEAN_C, cv.THRESH_BINARY_INV, Math.round(short / 28) | 1, 14)
+    const px = ink.data
+    const MOST = 0.22 // about 12 degrees
+    const across = [], down = []
+
+    // Printed lines: ink almost all the way. A row of letters has gaps.
+    cv.HoughLinesP(ink, hough, 1, Math.PI / 720, Math.round(short * 0.05), short * 0.07, Math.max(3, short * 0.004))
+    const d = hough.data32S, segs = []
+    for (let i = 0; i < Math.min(hough.rows, 1500); i++) {
+      const [x0, y0, x1, y1] = d.slice(i * 4, i * 4 + 4), len = Math.hypot(x1 - x0, y1 - y0), flat = Math.abs(x1 - x0) > Math.abs(y1 - y0)
+      const m = flat ? (y1 - y0) / (x1 - x0) : (x1 - x0) / (y1 - y0)
+      if (Math.abs(m) > MOST) continue
+      let hit = 0
+      const n = Math.round(len)
+      for (let k = 0; k <= n; k++) {
+        const x = Math.round(x0 + ((x1 - x0) * k) / n), y = Math.round(y0 + ((y1 - y0) * k) / n)
+        if (px[y * w + x] || px[(flat ? Math.max(0, y - 1) : y) * w + (flat ? x : Math.max(0, x - 1))] || px[(flat ? Math.min(h - 1, y + 1) : y) * w + (flat ? x : Math.min(w - 1, x + 1))]) hit++
+      }
+      const edge = flat ? Math.min(y0, y1) < h * 0.012 || Math.max(y0, y1) > h * 0.988 : Math.min(x0, x1) < w * 0.012 || Math.max(x0, x1) > w * 0.988
+      if (hit < n * 0.94 || edge) continue // the edge of the paper is not print
+      segs.push([x0, y0, x1, y1])
+      // The same line is often found several times: count it once.
+      const list = flat ? across : down, at = flat ? (y0 + y1) / 2 / h - 0.5 : (x0 + x1) / 2 / w - 0.5, along = flat ? (x0 + x1) / 2 / w - 0.5 : (y0 + y1) / 2 / h - 0.5
+      const same = list.find((q) => Math.abs(q.at - at) < 0.006 && Math.abs(q.along - along) < 0.15 && Math.abs(q.m - m) < 0.02)
+      const size = len / (flat ? w : h)
+      if (!same) list.push({ m, at, along, len, size })
+      else if (len > same.len) Object.assign(same, { m, at, along, len, size })
+    }
+
+    // Lines of text: letters that melt together into one long bar
+    for (const [x0, y0, x1, y1] of segs) cv.line(ink, new cv.Point(x0, y0), new cv.Point(x1, y1), new cv.Scalar(0), Math.max(3, Math.round(short / 250)))
+    const bars = keep(new cv.Mat()), ids = keep(new cv.Mat()), stats = keep(new cv.Mat()), mids = keep(new cv.Mat())
+    cv.morphologyEx(ink, bars, cv.MORPH_CLOSE, keep(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(Math.round(short / 45), 1))))
+    const count = cv.connectedComponentsWithStats(bars, ids, stats, mids)
+    const lab = ids.data32S, st = stats.data32S, starts = []
+    for (let k = 1; k < count; k++) {
+      const [x, y, bw, bh, area] = st.slice(k * 5, k * 5 + 5)
+      if (bw < short * 0.09 || bh > short * 0.06 + bw * MOST || bh * 2.5 > bw || area < bw * 2 || y < h * 0.01 || y + bh > h * 0.99) continue
+      let n = 0, sx = 0, sy = 0, xx = 0, xy = 0
+      for (let i = x; i < x + bw; i++) {
+        let top = -1, low = -1
+        for (let j = y; j < y + bh; j++) if (lab[j * w + i] === k) { if (top < 0) top = j; low = j }
+        if (top < 0) continue
+        const v = (top + low) / 2
+        n++; sx += i; sy += v; xx += i * i; xy += i * v
+      }
+      const m = (n * xy - sx * sy) / (n * xx - sx * sx)
+      if (!(Math.abs(m) <= MOST)) continue
+      across.push({ m, at: sy / n / h - 0.5, along: sx / n / w - 0.5, len: bw * 0.4, size: bw / w })
+      starts.push({ x, y: y + bh / 2 })
+    }
+
+    const total = (l) => l.reduce((n, q) => n + q.len, 0)
+    if (across.length < 3 || total(across) < w * 0.7) return done({ bend: null })
+    const rows = agree(across, w / h)
+    if (!rows || rows.share < 0.5 || rows.count < 3) return done({ bend: null })
+    let cols = total(down) > h * 0.2 ? agree(down, h / w) : null
+    if (cols && (cols.share < 0.5 || cols.len < h * 0.2)) cols = null
+    if (!cols) {
+      // No upright lines: the place where the lines of text start shows how the page leans.
+      let best = { n: 0 }
+      for (const p of starts) for (const q of starts) {
+        if (q.y - p.y < h * 0.12) continue
+        const m = (q.x - p.x) / (q.y - p.y)
+        if (Math.abs(m) > MOST) continue
+        const n = starts.filter((s) => Math.abs(p.x + (s.y - p.y) * m - s.x) < w * 0.004).length
+        if (n > best.n) best = { n, m }
+      }
+      const m = best.n >= 5 && best.n > starts.length * 0.35 ? best.m : -rows.main // or the whole page is turned
+      cols = agree([{ m, at: 0, along: 0, len: 1, size: 1 }])
+    }
+    const bend = { rows: rows.grid, cols: cols.grid, grow: 0 }
+    const moved = (u, v) => [drift(bend.cols, u, v) * h, drift(bend.rows, v, u) * w]
+    let off = 0
+    for (const u of [-0.5, 0, 0.5]) for (const v of [-0.5, 0, 0.5]) { const [x, y] = moved(u, v); off = Math.max(off, Math.abs(x) / w, Math.abs(y) / h) }
+    if (off < 0.005) return done({ bend: null }) // straight enough
+    // Something printed close to the edge would be cut off: take a bit more in.
+    let need = 0
+    const lost = []
+    for (let y = Math.round(h * 0.012); y < h * 0.988; y += 2) for (let x = Math.round(w * 0.012); x < w * 0.988; x += 2) {
+      if (!px[y * w + x] || (x > w * 0.12 && x < w * 0.88 && y > h * 0.12 && y < h * 0.88)) continue
+      const [mx, my] = moved(x / w - 0.5, y / h - 0.5), over = Math.max(Math.abs((x - mx) / w - 0.5), Math.abs((y - my) / h - 0.5)) - 0.495
+      if (over > 0) lost.push(over)
+    }
+    if (lost.length > (w * h) / 40000) need = lost.sort((a, b) => a - b)[Math.floor(lost.length * 0.98)]
+    bend.grow = Math.min(0.08, need)
+    return done({ bend })
+  },
+
+  // Makes the lines that tilt() found straight. The page keeps its size. Outside the page it is white.
+  straighten(cv, { img, bend }) {
+    const { w, h } = img, step = 16, gw = Math.ceil(w / step) + 1, gh = Math.ceil(h / step) + 1
+    const src = toMat(cv, img), out = new cv.Mat()
+    const mx = new cv.Mat(gh, gw, cv.CV_32FC1), my = new cv.Mat(gh, gw, cv.CV_32FC1), fx = new cv.Mat(), fy = new cv.Mat()
+    const zoom = 1 + 2 * bend.grow
+    for (let j = 0, i = 0; j < gh; j++) for (let k = 0; k < gw; k++, i++) {
+      const u = (((k + 0.5) * step) / w - 0.5) * zoom, v = (((j + 0.5) * step) / h - 0.5) * zoom
+      let x = u, y = v // where a line across and a line down meet
+      for (let t = 0; t < 6; t++) { x = u + (drift(bend.cols, u, y) * h) / w; y = v + (drift(bend.rows, v, x) * w) / h }
+      mx.data32F[i] = (x + 0.5) * w - 0.5
+      my.data32F[i] = (y + 0.5) * h - 0.5
+    }
+    // The points in between, and the last row and column only up to the edge
+    const big = new cv.Size(gw * step, gh * step), rect = new cv.Rect(0, 0, w, h)
+    cv.resize(mx, fx, big, 0, 0, cv.INTER_LINEAR)
+    cv.resize(my, fy, big, 0, 0, cv.INTER_LINEAR)
+    const cx = fx.roi(rect), cy = fy.roi(rect)
+    cv.remap(src, out, cx, cy, cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(255, 255, 255, 255))
+    const r = toImg(out)
+    ;[src, out, mx, my, cx, cy, fx, fy].forEach((x) => x.delete())
+    return { img: r }
+  },
 
   // Finds the paper. Returns corners as 0..1 of the image, or null.
   // sure = every edge is clear. look = a small picture of the page, to notice when a new page is shown.
