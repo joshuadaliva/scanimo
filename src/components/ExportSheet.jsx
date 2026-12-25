@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { canShare, makeFiles, saveFiles } from '../export'
+import { exportPref } from '../prefs'
 import { Mark } from '../select'
 import { BlobImage, Button, Field, Sheet } from './ui'
 
@@ -10,7 +11,7 @@ export default function ExportSheet({ doc, pages, start, onClose }) {
   const [ids, setIds] = useState(start)
   const [choose, setChoose] = useState(start.length < pages.length)
   const [typed, setTyped] = useState(null) // the user's own file name
-  const [wish, setFormat] = useState('pdf')
+  const [wish, setFormat] = useState(exportPref.get)
   const [files, setFiles] = useState(null)
   const [useAi, setUseAi] = useState(true)
   const [missing, setMissing] = useState([])

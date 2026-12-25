@@ -1,5 +1,7 @@
 import Dexie from 'dexie'
 import { allText } from './ai/layout'
+import { scanName } from './name'
+import { getPrefix, namePref } from './prefs'
 
 export const db = new Dexie('my-scans')
 db.version(1).stores({
@@ -12,8 +14,9 @@ db.version(1).stores({
 export const pagesOf = (docId) =>
   db.pages.where('[docId+order]').between([docId, Dexie.minKey], [docId, Dexie.maxKey]).toArray()
 
-const defaultName = () =>
-  'Scan ' + new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+// The name the next new scan gets.
+export const nextName = async (style = namePref.get()) =>
+  scanName({ prefix: getPrefix(), style }, await db.docs.orderBy('name').keys())
 
 // Adds a page, or replaces one when pageId is given. Makes the document if there is none yet.
 export async function savePage({ docId, pageId, folderId, ...page }) {
@@ -28,7 +31,7 @@ export async function savePage({ docId, pageId, folderId, ...page }) {
       }
     }
     if (!docId || !(await db.docs.get(docId))) {
-      docId = await db.docs.add({ name: defaultName(), folderId: folderId || 0, createdAt: now, updatedAt: now })
+      docId = await db.docs.add({ name: await nextName(), folderId: folderId || 0, createdAt: now, updatedAt: now })
     }
     const last = (await pagesOf(docId)).at(-1)
     await db.pages.add({ ...page, docId, order: last ? last.order + 1 : 0 })

@@ -18,6 +18,9 @@
   --color-nightline: #2a344b;
   --color-nightmuted: #a9b3c7;
   --color-danger: var(--danger);
+  --color-dangersoft: var(--dangersoft);
+  --color-good: var(--good);
+  --color-goodsoft: var(--goodsoft);
 }
 
 :root {
@@ -32,6 +35,9 @@
   --mat: #e2e7f1;
   --accent: #2340e0;
   --danger: #b42318;
+  --dangersoft: #fdeaea;
+  --good: #0b7a47;
+  --goodsoft: #e3f5eb;
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
@@ -45,6 +51,9 @@
   --mat: #26304a;
   --accent: #a9b8ff;
   --danger: #ff9c91;
+  --dangersoft: #3b1d24;
+  --good: #5fd69b;
+  --goodsoft: #143326;
 }
 
 @layer base {
