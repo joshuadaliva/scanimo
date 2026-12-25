@@ -120,6 +120,15 @@ export async function warp(canvas, corners, real = true) {
   return put((await call('warp', { img, corners, real }, [img.data])).img)
 }
 
+// The page with its printed lines made straight, or null when they are straight already.
+export async function straighten(canvas) {
+  const small = grab(shrink(canvas, canvas.width, canvas.height, 1600))
+  const { bend } = await call('tilt', { img: small }, [small.data])
+  if (!bend) return null
+  const img = grab(canvas)
+  return put((await call('straighten', { img, bend }, [img.data])).img)
+}
+
 export async function applyFilter(canvas, name) {
   if (name === 'original') return canvas
   const img = grab(canvas)

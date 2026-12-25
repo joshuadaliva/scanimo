@@ -2,7 +2,9 @@ import { createRoot } from 'react-dom/client'
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import '@fontsource-variable/plus-jakarta-sans'
 import './index.css'
+import { registerSW } from 'virtual:pwa-register'
 import { applyTheme } from './theme'
+import { watchUpdates } from './updates'
 import Library from './screens/Library'
 import Camera from './screens/Camera'
 import Crop from './screens/Crop'
@@ -17,6 +19,7 @@ import AiCompare from './screens/AiCompare'
 import AiEdit from './screens/AiEdit'
 
 applyTheme()
+watchUpdates(registerSW)
 
 createRoot(document.getElementById('root')).render(
   <HashRouter>

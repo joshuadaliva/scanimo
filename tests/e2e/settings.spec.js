@@ -36,7 +36,7 @@ test('every row shows its value, and nothing is wider than a small phone', async
   await open(page)
   for (const [row, value] of [['Paper size', 'A4'], ['Default filter', 'Magic color'], ['Scan quality', 'Balanced'], ['Default export', 'PDF'], ['File name', /Scan \d{4}-\d\d-\d\d/], ['Back up scans', 'Never'], ['Theme', 'Auto']]) await expect(button(page, row)).toContainText(value)
   await expect(page.getByText('No scans yet')).toBeVisible()
-  await expect(page.getByText(/^\d+\.\d+\.\d+$/)).toBeVisible()
+  await expect(button(page, /^Version \d+\.\d+ · /)).toBeVisible()
   for (const row of ['AI scan', 'Paper size', 'Default filter', 'Scan quality', 'Default export', 'File name', 'Back up scans', 'Restore a backup', 'Theme']) {
     await button(page, row).click()
     await expect(dialog(page)).toBeVisible()

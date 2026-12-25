@@ -18,6 +18,7 @@ export async function makeBackup(onProgress) {
         files.push([name, t.blob])
         return { ...t, blob: name }
       }) }
+      if (p.ai.scan) files.push([(out.ai.scan = `${base}-straight.jpg`), p.ai.scan])
     }
     return out
   })
@@ -57,6 +58,7 @@ export async function restoreBackup(file) {
       const { id: _, ...page } = p
       for (const k of BLOBS) if (page[k]) page[k] = await load(page[k])
       if (page.ai) page.ai = { ...page.ai, items: await Promise.all(page.ai.items.map(async (t) => (t.blob ? { ...t, blob: await load(t.blob) } : t))) }
+      if (page.ai?.scan) page.ai.scan = await load(page.ai.scan)
       pages.push(page)
     }
     await db.transaction('rw', db.docs, db.pages, async () => {

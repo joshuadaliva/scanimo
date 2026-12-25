@@ -6,7 +6,9 @@ import { AiError } from './gemini'
 import { cleanInk, cleanLogo } from './ink'
 import { measureIndent } from './indent'
 import { logoWords } from './logo'
+import { darker, penLevel, sameWipe, whiten } from './paper'
 import { tracePen } from './pen'
+import { splitRows } from './split'
 import { clearEdges, fitTables } from './fit'
 
 const hex = (c, fallback) => {
@@ -29,6 +31,7 @@ const clean = (s) => String(s ?? '').replace(/(?:\\r)?\\n/g, '\n').replace(/\r/g
 
 export async function buildPage(reply, page, { paper, matchFonts, keepImages, model }) {
   if (!reply || !Array.isArray(reply.texts)) throw new AiError('Gemini’s answer was not usable. Try again, or try another model.', 'busy')
+  reply = { ...reply, texts: splitRows(reply) }
   const size = PAPERS[paper]
   const wide = page.w > page.h
   const W = wide ? size.h : size.w
@@ -54,6 +57,9 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
   const id = () => `i${++n}`
   const under = [] // colored areas
   const rules = [] // lines and frames
+  const drawn = new Map() // line in the answer -> its rule
+  const made = new Map() // text in the answer -> its item
+  const inPicture = new Set() // texts that stay in the picture of a signature
   const cells = []
   const grids = [] // the same tables, for placing the words
   const tables = [] // kept for Word, which gets a real table
@@ -121,10 +127,12 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
     const flat = r.w >= r.h
     const cx = r.x + r.w / 2
     const cy = r.y + r.h / 2
-    rules.push({
+    const rule = {
       id: id(), type: 'line', width: l.thick ? 1.75 : 0.75, color: ink(l.color), style: l.style || 'solid',
       ...(flat ? { x1: r.x, y1: cy, x2: r.x + r.w, y2: cy } : { x1: cx, y1: r.y, x2: cx, y2: r.y + r.h }),
-    })
+    }
+    rules.push(rule)
+    drawn.set(l, rule)
   }
 
   // Text: the size comes from how wide the words really are on the paper, not from a guess.
@@ -144,6 +152,7 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
       color: hex(t.color, '#000000') === '#ffffff' ? '#ffffff' : ink(t.color),
       unsure: (Array.isArray(t.unsure) ? t.unsure : []).map(clean).filter((w) => w && plain(text).includes(w)),
     })
+    made.set(t, texts.at(-1))
   }
   if (!texts.length && !reply.images?.length) throw new AiError('No text was found on this page.', 'empty')
   if (!texts.length) keepImages = true // only pictures: without them the page would be empty
@@ -252,7 +261,7 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
       const [y0, y1, x0, x1] = [Math.min(b[0], b[2]), Math.max(b[0], b[2]), Math.min(b[1], b[3]), Math.max(b[1], b[3])]
       const beside = reply.texts.filter((t) => {
         const a = t.box_2d
-        if (a?.length !== 4 || inLogo.has(t)) return false
+        if (a?.length !== 4 || inLogo.has(t) || inPicture.has(t)) return false
         const h = Math.abs(a[2] - a[0]), w = Math.abs(a[3] - a[1])
         const both = Math.max(0, Math.min(y1, Math.max(a[0], a[2])) - Math.max(y0, Math.min(a[0], a[2]))) * Math.max(0, Math.min(x1, Math.max(a[1], a[3])) - Math.max(x0, Math.min(a[1], a[3])))
         return both < 0.6 * h * w
@@ -262,6 +271,29 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
       const g = c.getContext('2d', { willReadFrequently: true })
       const img = g.getImageData(0, 0, c.width, c.height)
       if (cleanLogo(img, beside)) g.putImageData(img, 0, 0)
+    }
+    // A signature that cannot be taken off the name safely: both stay together in one picture, so nothing gets lost
+    // and the name is not there twice. Gives the part of the page that holds them.
+    const withName = (pen, page) => {
+      const areaOf = (b) => ({ x0: (Math.min(b[1], b[3]) / 1000) * page.width, x1: (Math.max(b[1], b[3]) / 1000) * page.width, y0: (Math.min(b[0], b[2]) / 1000) * page.height, y1: (Math.max(b[0], b[2]) / 1000) * page.height })
+      const over = (a, b, k) => Math.min(a[`${k}1`], b[`${k}1`]) - Math.max(a[`${k}0`], b[`${k}0`])
+      const all = reply.texts.filter((t) => t.box_2d?.length === 4 && !inLogo.has(t)).map((t) => ({ t, a: areaOf(t.box_2d), text: plain(clean(t.text)) }))
+      const r = { ...pen }, mine = []
+      for (let more = true; more;) {
+        const next = all.filter((o) => !mine.includes(o) && over(o.a, r, 'x') > 0 && over(o.a, r, 'y') > 0.25 * (o.a.y1 - o.a.y0))
+        // Only a name with its title. A paragraph or a table must stay editable.
+        if (next.some((o) => o.text.length > 80 || o.text.split('\n').length > 3 || inTable.has(made.get(o.t)))) return null
+        for (const { a } of next) { r.x0 = Math.min(r.x0, a.x0); r.x1 = Math.max(r.x1, a.x1); r.y0 = Math.min(r.y0, a.y0); r.y1 = Math.max(r.y1, a.y1) }
+        mine.push(...next)
+        more = next.length > 0
+      }
+      if (!mine.length || mine.length > 5) return null
+      const pad = page.width * 0.005
+      const x = Math.max(0, Math.floor(r.x0 - pad)), y = Math.max(0, Math.floor(r.y0 - pad))
+      const w = Math.min(page.width, Math.ceil(r.x1 + pad)) - x, h = Math.min(page.height, Math.ceil(r.y1 + pad)) - y
+      mine.sort((a, b) => a.a.y0 - b.a.y0).forEach((o) => inPicture.add(o.t))
+      for (const [l, rule] of drawn) { const a = areaOf(l.box_2d); if (a.x0 > x - pad && a.x1 < x + w + pad && a.y0 > y && a.y1 < y + h) rules.splice(rules.indexOf(rule), rules.includes(rule) ? 1 : 0) }
+      return { x, y, w, h, words: mine.map((o) => o.text.replace(/\s+/g, ' ')).join(' ') }
     }
     for (const m of reply.images) {
       const b = logos.get(m)?.box || m.box_2d
@@ -274,27 +306,44 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
       if (sw < 8 || sh < 8) continue
       if (m.kind === 'signature' || m.kind === 'handwriting') {
         const others = reply.images.filter((o) => o !== m && o.box_2d?.length === 4).map((o) => o.box_2d)
-        const { cut, x, y } = cutPen(whitePaper, { x: (at[1] / 1000) * scan.width, y: (at[0] / 1000) * scan.height, w: sw, h: sh }, (x, y) => [...printed(scan, x, y), ...edge(scan, x, y)], others, m.kind)
-        pictures.push({ id: id(), type: 'image', kind: m.kind, x: map.x + (x / scan.width) * map.w, y: map.y + (y / scan.height) * map.h, w: (cut.width / scan.width) * map.w, h: (cut.height / scan.height) * map.h, blob: await toBlob(cut, 0.92) })
+        let { cut, x, y, lost } = cutPen(whitePaper, { x: (at[1] / 1000) * scan.width, y: (at[0] / 1000) * scan.height, w: sw, h: sh }, (x, y) => [...printed(scan, x, y), ...edge(scan, x, y)], others, m.kind)
+        let words
+        const both = m.kind === 'signature' && lost && withName({ x0: x, y0: y, x1: x + cut.width, y1: y + cut.height }, scan)
+        if (both) {
+          ({ x, y, words } = both)
+          cut = newCanvas(both.w, both.h)
+          cut.getContext('2d', { willReadFrequently: true }).drawImage(whitePaper, -x, -y)
+          cleanPaper(cut, scan, true)
+          trimCut(cut, x, y, [(y / scan.height) * 1000, (x / scan.width) * 1000, ((y + both.h) / scan.height) * 1000, ((x + both.w) / scan.width) * 1000], scan)
+        }
+        pictures.push({ id: id(), type: 'image', kind: m.kind, ...(words && { words }), x: map.x + (x / scan.width) * map.w, y: map.y + (y / scan.height) * map.h, w: (cut.width / scan.width) * map.w, h: (cut.height / scan.height) * map.h, blob: await toBlob(cut, 0.92) })
         continue
       }
       const cut = newCanvas(sw, sh)
       cut.getContext('2d').drawImage(m.kind === 'photo' ? scan : whitePaper, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height, sw, sh, 0, 0, cut.width, cut.height)
       if (m.kind === 'stamp') cleanCut(cut, printed(scan, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height), m.kind, scan)
+      if (m.kind === 'logo') cleanPaper(cut, scan)
       if (['logo', 'drawing'].includes(m.kind)) trimCut(cut, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height, b, scan)
       const words = logos.get(m)?.texts.map((t) => plain(clean(t.text)).replace(/\s+/g, ' ')).join(' ')
       pictures.push({ id: id(), type: 'image', kind: m.kind, ...r, blob: await toBlob(cut, 0.92), ...(words && { words }) })
     }
   }
 
-  return { paper, W, H, map, model, checked: false, tables, items: [...under, ...pictures, ...rules, ...texts] }
+  return { paper, W, H, map, model, checked: false, tables, items: [...under, ...pictures, ...rules, ...texts.filter((t) => ![...inPicture].some((s) => made.get(s) === t))] }
 }
 
-function cleanCut(canvas, areas, kind, page, sure) {
+function cleanCut(canvas, areas, kind, page) {
   const g = canvas.getContext('2d', { willReadFrequently: true })
   const { data, width, height } = g.getImageData(0, 0, canvas.width, canvas.height)
   const here = areas.filter((a) => a.x1 > 0 && a.y1 > 0 && a.x0 < width && a.y0 < height)
-  if (cleanInk({ data, width, height, pageW: page.width, pageH: page.height }, here, kind, sure) !== 'none') g.putImageData(new ImageData(data, width, height), 0, 0)
+  if (cleanInk({ data, width, height, pageW: page.width, pageH: page.height }, here, kind) !== 'none') g.putImageData(new ImageData(data, width, height), 0, 0)
+}
+
+function cleanPaper(canvas, page, faint) {
+  const g = canvas.getContext('2d', { willReadFrequently: true })
+  const img = g.getImageData(0, 0, canvas.width, canvas.height)
+  whiten({ data: img.data, width: img.width, height: img.height, pageW: page.width }, faint)
+  g.putImageData(img, 0, 0)
 }
 
 // How far the first line of a paragraph starts to the right, in points.
@@ -311,22 +360,41 @@ function indentIn(scan, t, lines, map) {
 }
 
 // Cuts out a signature or handwriting, also the part that is outside the AI's box. box: in pixels of the page.
+// lost: a part of the pen could not be told apart from the words it runs over.
 function cutPen(page, box, printed, others, kind) {
   const m = Math.min(0.12 * page.width, Math.max(0.04 * page.width, 0.8 * Math.max(box.w, box.h)))
   const X = Math.max(0, Math.floor(box.x - m)), Y = Math.max(0, Math.floor(box.y - m))
   const W = Math.min(page.width, Math.ceil(box.x + box.w + m)) - X, H = Math.min(page.height, Math.ceil(box.y + box.h + m)) - Y
   const all = newCanvas(W, H), g = all.getContext('2d', { willReadFrequently: true })
   g.drawImage(page, -X, -Y)
-  const img = g.getImageData(0, 0, W, H)
-  const touches = (a, w, h) => a.x1 > 0 && a.y1 > 0 && a.x0 < w && a.y0 < h
-  const areas = printed(X, Y).filter((a) => touches(a, W, H))
+  const size = { width: W, height: H, pageW: page.width, pageH: page.height }
+  const real = { data: g.getImageData(0, 0, W, H).data, ...size }
+  const inner = { x0: box.x - X, y0: box.y - Y, x1: box.x - X + box.w, y1: box.y - Y + box.h }
+  const areas = printed(X, Y).filter((a) => a.x1 > 0 && a.y1 > 0 && a.x0 < W && a.y0 < H)
+  whiten(real, penLevel(real, inner, areas) > 185)
   const blocked = others.map((b) => ({ x0: (Math.min(b[1], b[3]) / 1000) * page.width - X, x1: (Math.max(b[1], b[3]) / 1000) * page.width - X, y0: (Math.min(b[0], b[2]) / 1000) * page.height - Y, y1: (Math.max(b[0], b[2]) / 1000) * page.height - Y }))
-  const r = tracePen({ data: img.data, width: W, height: H, pageW: page.width }, { x0: box.x - X, y0: box.y - Y, x1: box.x - X + box.w, y1: box.y - Y + box.h }, areas, blocked)
-  g.putImageData(img, 0, 0)
-  const cut = newCanvas(r.x1 - r.x0, r.y1 - r.y0)
-  cut.getContext('2d', { willReadFrequently: true }).drawImage(all, -r.x0, -r.y0)
-  const sure = r.sure && new Uint8Array(cut.width * cut.height)
-  if (sure) for (let y = 0; y < cut.height; y++) sure.set(r.sure.subarray((y + r.y0) * W + r.x0, (y + r.y0) * W + r.x1), y * cut.width)
-  cleanCut(cut, areas.filter((a) => !a.frame).map((a) => ({ ...a, x0: a.x0 - r.x0, x1: a.x1 - r.x0, y0: a.y0 - r.y0, y1: a.y1 - r.y0 })), kind, page, sure)
-  return { cut, x: X + r.x0, y: Y + r.y0 }
+  const follow = (work) => {
+    const before = work.data.slice(), report = {}
+    const r = tracePen(work, inner, areas, blocked)
+    const w = r.x1 - r.x0, h = r.y1 - r.y0
+    const part = (from, n) => { const out = new from.constructor(w * h * n); for (let y = 0; y < h; y++) out.set(from.subarray(((y + r.y0) * W + r.x0) * n, ((y + r.y0) * W + r.x1) * n), y * w * n); return out }
+    const data = part(work.data, 4), done = part(real.data, 4)
+    const here = areas.filter((a) => !a.frame).map((a) => ({ ...a, x0: a.x0 - r.x0, x1: a.x1 - r.x0, y0: a.y0 - r.y0, y1: a.y1 - r.y0 })).filter((a) => a.x1 > 0 && a.y1 > 0 && a.x0 < w && a.y0 < h)
+    cleanInk({ ...size, data, width: w, height: h }, here, kind, r.sure && part(r.sure, 1), report)
+    sameWipe(done, part(before, 4), data)
+    return { r, w, h, done, lost: !!report.lost }
+  }
+  // A light pen is followed on a darker copy, any other pen on the scan as it was.
+  const level = penLevel(real, inner, areas)
+  let best
+  for (const depth of [120, 150, 180]) {
+    const dark = darker(real, level, depth)
+    const got = follow(dark || { data: g.getImageData(0, 0, W, H).data, ...size })
+    if (!best || !got.lost) best = got
+    if (!dark || !got.lost) break
+  }
+  const { r, w, h, done, lost } = best
+  const cut = newCanvas(w, h)
+  cut.getContext('2d', { willReadFrequently: true }).putImageData(new ImageData(done, w, h), 0, 0)
+  return { cut, x: X + r.x0, y: Y + r.y0, lost }
 }

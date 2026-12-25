@@ -1,7 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { version } from '../../package.json'
 import { listModels } from '../ai/gemini'
 import { makeBackup, restoreBackup } from '../backup'
 import { db, nextName } from '../db'
@@ -10,6 +9,7 @@ import { FILTERS } from '../look'
 import * as prefs from '../prefs'
 import { BottomNav, Button, Icon, Sheet, Spinner } from '../components/ui'
 import { getTheme, setTheme } from '../theme'
+import { builtAt, openNews, timeText, versionName } from '../updates'
 
 const { PAPERS } = prefs
 const LISTS = {
@@ -104,7 +104,7 @@ export default function Settings() {
   const name = useLiveQuery(() => nextName(), [prefs.getPrefix(), prefs.namePref.get()], '')
   const used = useLiveQuery(async () => {
     let bytes = 0
-    await db.pages.each((p) => { bytes += (p.original?.size || 0) + (p.result?.size || 0) + (p.thumb?.size || 0) })
+    await db.pages.each((p) => { bytes += (p.original?.size || 0) + (p.result?.size || 0) + (p.thumb?.size || 0) + (p.ai?.scan?.size || 0) })
     return { count: await db.docs.count(), bytes }
   })
   useEffect(() => {
@@ -150,7 +150,7 @@ export default function Settings() {
         </Group>
         <Group title="App">
           <Row icon="moon" name="Theme" value={label(LISTS.theme)} onClick={() => setSheet('theme')} />
-          <Row icon="info" name="Version" value={version} />
+          <Row icon="info" name="Version" value={`${versionName} · ${timeText(builtAt)}`} onClick={() => { openNews(); go('/') }} />
         </Group>
       </main>
       <div role="status" className={`pointer-events-none fixed inset-x-5 bottom-[calc(122px+env(safe-area-inset-bottom))] z-20 mx-auto w-max max-w-[calc(100%-40px)] rounded-[14px] bg-ink px-4.5 py-3 text-[15px] font-semibold text-ground transition-opacity ${toast ? '' : 'opacity-0'}`}>{toast}</div>

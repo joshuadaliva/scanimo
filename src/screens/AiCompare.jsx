@@ -16,7 +16,7 @@ export default function AiCompare() {
   }, [pageId])
   const page = data?.page?.id === pageId ? data.page : null
   const ready = useFonts(page?.ai?.items)
-  const scan = useBlobUrl(page?.result)
+  const scan = useBlobUrl(page?.ai?.scan || page?.result)
   const [split, setSplit] = useState(50)
   const { note, back } = useLocation().state || {}
   const [closed, setClosed] = useState(false)
