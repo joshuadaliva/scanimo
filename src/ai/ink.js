@@ -193,3 +193,28 @@ function cleanBlack({ data: d, width: w, height: h }, areas) {
   }
   return 'black'
 }
+
+// Takes letters that stand next to a logo out of its picture. areas = where the words are.
+// Only whole pieces that lie in those areas go, so a logo that reaches into them keeps its shape.
+export function cleanLogo({ data: d, width: w, height: h }, areas) {
+  const lowest = (i) => Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2])
+  let changed = 0
+  for (const list of pieces(w, h, (i) => lowest(i) < 215)) {
+    const isIn = (a) => {
+      let n = 0
+      for (const i of list) { const x = i % w, y = (i - x) / w; if (x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1) n++ }
+      return n >= list.length * 0.8
+    }
+    if (!areas.some(isIn)) continue
+    changed++
+    for (const i of list) {
+      const x = i % w, y = (i - x) / w
+      // The soft rim goes too, but nothing dark that belongs to another piece.
+      for (let ny = Math.max(0, y - 2); ny <= Math.min(h - 1, y + 2); ny++) for (let nx = Math.max(0, x - 2); nx <= Math.min(w - 1, x + 2); nx++) {
+        const n = ny * w + nx
+        if (n === i || lowest(n) >= 215) d[n * 4] = d[n * 4 + 1] = d[n * 4 + 2] = 255
+      }
+    }
+  }
+  return changed > 0
+}
