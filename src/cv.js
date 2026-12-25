@@ -55,14 +55,69 @@ const put = (img) => {
   return c
 }
 
-export async function detect(source, w, h, size = 420) {
-  const img = grab(shrink(source, w, h, size))
-  return (await call('detect', { img }, [img.data])).corners
+// { corners, sure, seen }. corners is null when there is no paper. Live is faster, for the camera.
+export async function findPaper(source, w, h, live = false) {
+  const img = grab(shrink(source, w, h, live ? 320 : 420))
+  return call('detect', { img, look: live }, [img.data])
+}
+export const detect = async (source, w, h) => (await findPaper(source, w, h)).corners
+
+// True when the page is too blurry to read well.
+export async function isBlurry(source, w, h, corners) {
+  const at = (k) => corners.map((p) => p[k])
+  const x = Math.min(...at('x')) * w, y = Math.min(...at('y')) * h
+  const cw = Math.max(...at('x')) * w - x, ch = Math.max(...at('y')) * h - y
+  // Judged at one size, because a big soft photo can still be easy to read.
+  const k = Math.min(1, 1500 / Math.max(cw, ch))
+  const c = newCanvas(cw * k, ch * k)
+  const ctx = c.getContext('2d', { willReadFrequently: true })
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(source, x, y, cw, ch, 0, 0, c.width, c.height)
+  const img = grab(c)
+  const { value } = await call('sharpness', { img }, [img.data])
+  return value !== null && value < BLURRY
+}
+const BLURRY = 0.41
+
+// Are these two small pictures (96 x 128) of a page the same page? 1 = exactly.
+// Shadows are taken out first, and one may be moved a little, because hands are never still.
+export function likeness(one, two) {
+  const W = 96, H = 128, R = 4
+  const ink = (v) => {
+    const sum = new Float64Array((W + 1) * (H + 1)) // adds up any block quickly
+    for (let y = 0; y < H; y++) for (let x = 0, row = 0; x < W; x++) { row += v[y * W + x]; sum[(y + 1) * (W + 1) + x + 1] = sum[y * (W + 1) + x + 1] + row }
+    return Float32Array.from(v, (p, i) => {
+      const x = i % W, y = (i - x) / W, x0 = Math.max(0, x - R), y0 = Math.max(0, y - R), x1 = Math.min(W, x + R + 1), y1 = Math.min(H, y + R + 1)
+      const around = (sum[y1 * (W + 1) + x1] - sum[y0 * (W + 1) + x1] - sum[y1 * (W + 1) + x0] + sum[y0 * (W + 1) + x0]) / ((x1 - x0) * (y1 - y0))
+      return p / Math.max(8, around) - 1
+    })
+  }
+  const a = ink(one), b = ink(two)
+  // Block by block, so two pages with the same heading but other words are still different.
+  const blocks = []
+  for (let top = 4; top < 124; top += 20) for (let left = 4; left < 92; left += 22) {
+    let best = -1, much = 0
+    for (let my = -3; my <= 3; my++) for (let mx = -3; mx <= 3; mx++) {
+      let ab = 0, aa = 0, bb = 0
+      for (let y = top; y < top + 20; y++) for (let x = left; x < left + 22; x++) {
+        const p = a[y * W + x], q = b[(y + my) * W + x + mx]
+        ab += p * q; aa += p * p; bb += q * q
+      }
+      much = Math.max(much, aa, bb)
+      best = Math.max(best, ab / Math.sqrt(aa * bb || 1))
+    }
+    if (much > 1.2) blocks.push(best) // only where something is printed
+  }
+  if (!blocks.length) return 1
+  blocks.sort((p, q) => p - q)
+  const worst = blocks.slice(0, Math.max(1, Math.round(blocks.length * 0.4)))
+  return worst.reduce((n, v) => n + v, 0) / worst.length
 }
 
-export async function warp(canvas, corners) {
+// real = correct the page's shape when the photo was tilted.
+export async function warp(canvas, corners, real = true) {
   const img = grab(canvas)
-  return put((await call('warp', { img, corners }, [img.data])).img)
+  return put((await call('warp', { img, corners, real }, [img.data])).img)
 }
 
 export async function applyFilter(canvas, name) {

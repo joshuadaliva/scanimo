@@ -45,19 +45,256 @@ function worstAngle(p) {
   return worst
 }
 
+const median = (list) => [...list].sort((a, b) => a - b)[list.length >> 1]
+const limit = (n, lo, hi) => Math.min(hi, Math.max(lo, n))
+
+// A line as [nx, ny, c]: every point on it has nx * x + ny * y = c.
+const lineOf = (a, b) => {
+  const l = dist(a, b) || 1
+  const nx = (b.y - a.y) / l, ny = (a.x - b.x) / l
+  return [nx, ny, nx * a.x + ny * a.y]
+}
+const meet = (p, q) => {
+  const d = p[0] * q[1] - p[1] * q[0]
+  return Math.abs(d) < 0.3 ? null : { x: (p[2] * q[1] - p[1] * q[2]) / d, y: (p[0] * q[2] - p[2] * q[0]) / d }
+}
+const areaOf = (p) => Math.abs(p.reduce((n, a, i) => n + a.x * p[(i + 1) % 4].y - p[(i + 1) % 4].x * a.y, 0)) / 2
+
+// Judges and sharpens four corners by looking at the colors on both sides of each edge.
+function edgeJudge(px, w, h) {
+  const at = (x, y, c) => {
+    const x0 = limit(Math.floor(x), 0, w - 2), y0 = limit(Math.floor(y), 0, h - 2)
+    const fx = limit(x - x0, 0, 1), fy = limit(y - y0, 0, 1), i = (y0 * w + x0) * 4 + c, r = w * 4
+    return (px[i] * (1 - fx) + px[i + 4] * fx) * (1 - fy) + (px[i + r] * (1 - fx) + px[i + r + 4] * fx) * fy
+  }
+  const step = (x, y, nx, ny, o) => { // biggest color change across the edge
+    let d = 0
+    for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(at(x + nx * o, y + ny * o, c) - at(x - nx * o, y - ny * o, c)))
+    return d
+  }
+  const spot = (x, y) => (limit(Math.round(y), 0, h - 1) * w + limit(Math.round(x), 0, w - 1)) * 4
+  const gap = (i, j) => Math.max(Math.abs(px[i] - px[j]), Math.abs(px[i + 1] - px[j + 1]), Math.abs(px[i + 2] - px[j + 2]))
+  const inside = (x, y) => x >= 0 && y >= 0 && x <= w - 1 && y <= h - 1
+  // The paper goes past the photo here, so there is no edge to see.
+  const offPhoto = (a, b) => (a.x < 4 && b.x < 4) || (a.y < 4 && b.y < 4) || (a.x > w - 5 && b.x > w - 5) || (a.y > h - 5 && b.y > h - 5)
+
+  function side(a, b) {
+    if (offPhoto(a, b)) return null
+    const len = dist(a, b), n = limit(Math.round(len / 9), 12, 30)
+    const nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len // points into the page
+    const steps = [], rim = [], way = []
+    for (let i = 0; i < n; i++) {
+      const t = 0.03 + (0.94 * (i + 0.5)) / n
+      const x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t
+      const near = spot(x + nx * 3, y + ny * 3), out = spot(x - nx * 3, y - ny * 3)
+      // Still different a bit further out: a thin line (a tile, a wood grain) is not the end of a paper.
+      steps.push(inside(x - nx * 3, y - ny * 3) ? Math.min(gap(near, out), 1.4 * gap(spot(x + nx * 6, y + ny * 6), spot(x - nx * 6, y - ny * 6))) : 0)
+      rim.push(near)
+      way.push(Math.sign(px[near] + px[near + 1] + px[near + 2] - px[out] - px[out + 1] - px[out + 2]))
+    }
+    return { steps, rim, way }
+  }
+
+  // 0 = not a page. Every side needs a real edge, and the margin inside it must be calm.
+  function score(p) {
+    const angle = worstAngle(p)
+    const area = areaOf(p) / (w * h)
+    if (angle > 0.55 || area < 0.05 || area > 0.985) return null
+    const sides = p.map((a, i) => side(a, p[(i + 1) % 4]))
+    const seen = sides.filter(Boolean)
+    if (seen.length < 3) return null
+    const usual = median(seen.flatMap((q) => q.steps))
+    if (usual < 3.5) return null
+    // Faint edges only count when the page is lighter (or darker) than the table all around.
+    const way = seen.flatMap((q) => q.way)
+    if (usual < 14 && Math.abs(way.reduce((n, v) => n + v, 0)) < way.length * 0.6) return null
+    const real = seen.map((q) => q.steps.reduce((n, d) => n + (d < 2.5 ? 0 : Math.min(1, d / (usual * 0.7))), 0) / q.steps.length)
+    let rough = 0, count = 0
+    for (const q of seen) for (let i = 1; i < q.rim.length; i++, count++) rough += Math.min(1, gap(q.rim[i], q.rim[i - 1]) / Math.max(usual, 24))
+    const calm = 1 - rough / count
+    const weakest = Math.min(...real)
+    const mean = (real.reduce((n, v) => n + v, 0) + (4 - seen.length) * 0.5) / 4
+    return { weakest, mean, calm, usual, value: mean ** 2 * weakest * calm ** 2 * area ** 0.4 * (1 - angle * 0.4) * (usual / (usual + 12)) }
+  }
+
+  // Moves each side onto the real edge. A folded corner or a finger is outvoted by the rest of the side.
+  function refine(p, usual, reach) {
+    const lines = p.map((a, i) => {
+      const b = p[(i + 1) % 4]
+      if (offPhoto(a, b)) return lineOf(a, b)
+      const len = dist(a, b), nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len, found = []
+      for (let k = 0; k < 32; k++) {
+        const t = 0.04 + (0.92 * k) / 31, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t
+        let best = 0, sum = 0, mid = 0
+        const vals = []
+        for (let o = -reach; o <= reach; o += 0.5) {
+          const v = inside(x + nx * o, y + ny * o) ? step(x + nx * o, y + ny * o, nx, ny, 1.2) : 0
+          vals.push(v)
+          best = Math.max(best, v)
+        }
+        if (best < usual * 0.25) continue
+        const top = vals.indexOf(best)
+        for (let j = Math.max(0, top - 2); j <= Math.min(vals.length - 1, top + 2); j++) { sum += vals[j]; mid += vals[j] * (j * 0.5 - reach) }
+        found.push({ x: x + nx * (mid / sum), y: y + ny * (mid / sum) })
+      }
+      if (found.length < 8) return lineOf(a, b)
+      let most = [], off = Infinity
+      for (let i1 = 0; i1 < found.length; i1 += 2) for (let i2 = i1 + 5; i2 < found.length; i2 += 2) {
+        const l = lineOf(found[i1], found[i2])
+        const near = found.filter((q) => Math.abs(l[0] * q.x + l[1] * q.y - l[2]) < 0.9)
+        const miss = near.reduce((n, q) => n + Math.abs(l[0] * q.x + l[1] * q.y - l[2]), 0) / near.length
+        if (near.length > most.length || (near.length === most.length && miss < off)) { most = near; off = miss }
+      }
+      if (most.length < Math.max(8, found.length * 0.55)) return lineOf(a, b) // a curved side, as in a book
+      const cx = most.reduce((n, q) => n + q.x, 0) / most.length, cy = most.reduce((n, q) => n + q.y, 0) / most.length
+      let xx = 0, xy = 0, yy = 0
+      for (const q of most) { xx += (q.x - cx) ** 2; xy += (q.x - cx) * (q.y - cy); yy += (q.y - cy) ** 2 }
+      const dir = 0.5 * Math.atan2(2 * xy, xx - yy)
+      return lineOf({ x: cx, y: cy }, { x: cx + Math.cos(dir), y: cy + Math.sin(dir) })
+    })
+    const next = p.map((q, i) => meet(lines[(i + 3) % 4], lines[i]))
+    const far = Math.max(w, h) * 0.12
+    return next.every((q, i) => q && dist(q, p[i]) < far) ? next.map((q) => ({ x: limit(q.x, 0, w - 1), y: limit(q.y, 0, h - 1) })) : p
+  }
+  // 1 = one side of this line is plain, like the margin of a page. Near 0 = a line of text.
+  function plain(a, b) {
+    const len = dist(a, b), n = Math.max(8, Math.round(len / 5)), nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len
+    return Math.max(...[1, -1].map((way) => {
+      let rough = 0
+      for (const o of [4, 8]) {
+        let last = -1
+        for (let i = 0; i <= n; i++) {
+          const k = spot(a.x + ((b.x - a.x) * i) / n + nx * o * way, a.y + ((b.y - a.y) * i) / n + ny * o * way)
+          if (last >= 0) rough += Math.min(1, gap(k, last) / 12)
+          last = k
+        }
+      }
+      return 1 - rough / (2 * n)
+    }))
+  }
+  // A curved side (a book) goes past the straight line: move that line out, so nothing is cut off.
+  function cover(p, usual) {
+    const far = Math.max(w, h) * 0.05
+    const lines = p.map((a, i) => {
+      const b = p[(i + 1) % 4], l = lineOf(a, b)
+      if (offPhoto(a, b)) return l
+      const len = dist(a, b), nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len, out = []
+      let run = 0, longest = 0
+      for (let k = 0; k < 30; k++) {
+        const t = 0.03 + (0.94 * k) / 29, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t
+        if (step(x, y, nx, ny, 3) > usual * 0.4) { run = 0; continue }
+        longest = Math.max(longest, ++run)
+        for (let o = 2; o < far; o++) if (inside(x - nx * o, y - ny * o) && step(x - nx * o, y - ny * o, nx, ny, 1.5) > usual * 0.45) { out.push(o); break }
+      }
+      if (out.length < 5 || longest < 3) return l
+      const o = out.sort((m, n) => m - n)[Math.floor(out.length * 0.9)] + 1
+      return lineOf({ x: a.x - nx * o, y: a.y - ny * o }, { x: b.x - nx * o, y: b.y - ny * o })
+    })
+    const next = p.map((q, i) => meet(lines[(i + 3) % 4], lines[i]))
+    return next.every(Boolean) ? next.map((q) => ({ x: limit(q.x, 0, w - 1), y: limit(q.y, 0, h - 1) })) : p
+  }
+  return { score, refine, side, plain, cover }
+}
+
+// The true width / height of a flat page that was photographed at an angle.
+function trueRatio([a, b, c, d], w, h) {
+  const [p, q, r, s] = [a, b, c, d].map((k) => ({ x: k.x - w / 2, y: k.y - h / 2 }))
+  const sx = p.x - q.x + r.x - s.x, sy = p.y - q.y + r.y - s.y
+  const x1 = q.x - r.x, y1 = q.y - r.y, x2 = s.x - r.x, y2 = s.y - r.y
+  const den = x1 * y2 - x2 * y1
+  if (!den) return null
+  const g = (sx * y2 - x2 * sy) / den, k = (x1 * sy - sx * y1) / den
+  const u = { x: q.x - p.x + g * q.x, y: q.y - p.y + g * q.y }, v = { x: s.x - p.x + k * s.x, y: s.y - p.y + k * s.y }
+  const long = Math.max(w, h)
+  // How strongly the camera zooms. Only a page tilted both ways shows it, so normally use a usual phone camera.
+  let f2 = (long * 0.75) ** 2
+  if (Math.abs(g) > 0.12 && Math.abs(k) > 0.12) {
+    const got = -(u.x * v.x + u.y * v.y) / (g * k)
+    if (got > (long * 0.6) ** 2 && got < (long * 2.5) ** 2) f2 = got
+  }
+  const ratio = Math.sqrt(((u.x ** 2 + u.y ** 2) / f2 + g * g) / ((v.x ** 2 + v.y ** 2) / f2 + k * k))
+  // Very close to a common paper size: use that size.
+  const tall = Math.min(ratio, 1 / ratio)
+  const size = [216 / 356, 54 / 85.6, 216 / 330, 210 / 297, 216 / 279].sort((m, n) => Math.abs(m - tall) - Math.abs(n - tall))[0]
+  const exact = Math.abs(size / tall - 1) < 0.025 ? size : tall
+  return ratio < 1 ? exact : 1 / exact
+}
+
+// Which dark areas are only a shadow on the paper: they come in from the side of the page, and fade in softly
+// or have lines of dark letters inside. A logo, a dark header or a printed photo has hard edges and no letters.
+function findShade({ raw, small, white }) {
+  const w = small.cols, h = small.rows, s = small.data, r = raw.data
+  const dark = new Uint8Array(w * h) // 1 = dark, 2 = dark, at a hard edge
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    if (s[i] >= white * 0.7) continue
+    const l = s[i - Math.min(3, x)], q = s[i + Math.min(3, w - 1 - x)], t = s[i - Math.min(3, y) * w], b = s[i + Math.min(3, h - 1 - y) * w]
+    dark[i] = Math.max(Math.abs(l - q) / Math.max(l, q, 1), Math.abs(t - b) / Math.max(t, b, 1)) > 0.24 ? 2 : 1
+  }
+  const shade = new Uint8Array(w * h), seen = new Uint8Array(w * h)
+  for (let start = 0; start < s.length; start++) {
+    if (seen[start] || dark[start] !== 1) continue
+    const area = [start]
+    seen[start] = 1
+    let side = 0, soft = 0, hard = 0, turns = 0, sum = 0
+    for (let k = 0; k < area.length; k++) {
+      const i = area[k], x = i % w, y = (i - x) / w
+      sum += s[i]
+      if (x && (r[i] < s[i] * 0.8) !== (r[i - 1] < s[i - 1] * 0.8)) turns++
+      if (x < 2 || y < 2 || x > w - 3 || y > h - 3) side++
+      for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+        const n = ny * w + nx
+        if (dark[n] === 2) hard++
+        else if (!dark[n]) soft++
+        else if (!seen[n]) { seen[n] = 1; area.push(n) }
+      }
+    }
+    const letters = turns / area.length > 0.025
+    if (side < 6 || sum / area.length < white * 0.08 || (soft < hard && !letters)) continue
+    for (const i of area) shade[i] = 1
+    // The hard edge of a shadow that has letters inside belongs to the shadow too.
+    if (letters && soft < hard) for (const i of area) for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) {
+      const x = (i % w) + dx, n = i + dy * w + dx
+      if (x >= 0 && x < w && dark[n] === 2) shade[n] = 1
+    }
+  }
+  return shade
+}
+
 const ops = {
   warmup: () => ({}),
 
   // Finds the paper. Returns corners as 0..1 of the image, or null.
-  detect(cv, { img }) {
+  // sure = every edge is clear. look = a small picture of the page, to notice when a new page is shown.
+  detect(cv, { img, look }) {
     const bin = []
     const keep = (m) => { bin.push(m); return m }
+    const { w, h } = img
     const src = keep(toMat(cv, img))
-    const frame = img.w * img.h
-    let best = null
+    const soft = keep(new cv.Mat())
+    cv.GaussianBlur(src, soft, new cv.Size(5, 5), 0)
+    const judge = edgeJudge(new Uint8Array(soft.data), w, h)
+    const found = [] // possible pages
+    const lines = [] // possible page edges: { l: line, len }
 
-    // inset: edge masks are a bit fatter than the sheet, so pull their corners in.
-    const tryMask = (mask, inset = 0) => {
+    const addLine = (a, b, len, turnNo) => {
+      const l = lineOf(a, b)
+      const same = lines.find((q) => {
+        const turn = Math.abs(q.l[0] * l[0] + q.l[1] * l[1])
+        return turn > 0.998 && [a, b].every((k) => Math.abs(q.l[0] * k.x + q.l[1] * k.y - q.l[2]) < 3)
+      })
+      // An edge that is seen in several ways still counts once, or strong text would beat a faint paper edge.
+      if (same) same.by[turnNo] = (same.by[turnNo] || 0) + len
+      else lines.push({ l, by: { [turnNo]: len } })
+    }
+    const addQuad = (pts) => {
+      if (pts.some((p) => !p || p.x < -w * 0.03 || p.y < -h * 0.03 || p.x > w * 1.03 || p.y > h * 1.03)) return
+      const p = sortCorners(pts.map((q) => ({ x: limit(q.x, 0, w - 1), y: limit(q.y, 0, h - 1) })))
+      const s = judge.score(p)
+      if (s && s.weakest > 0.15) found.push({ p, ...s })
+    }
+
+    const tryMask = (mask) => {
       const contours = new cv.MatVector()
       const tree = new cv.Mat()
       cv.findContours(mask, contours, tree, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE)
@@ -66,25 +303,20 @@ const ops = {
         const hull = new cv.Mat()
         cv.convexHull(c, hull)
         const area = cv.contourArea(hull)
-        if (area > frame * 0.12 && area < frame * 0.985) {
+        if (area > w * h * 0.05 && area < w * h * 0.985) {
           const len = cv.arcLength(hull, true)
-          for (const eps of [0.02, 0.035, 0.05]) {
+          for (const eps of [0.008, 0.02, 0.035, 0.05]) {
             const poly = new cv.Mat()
             cv.approxPolyDP(hull, poly, eps * len, true)
             const pts = []
-            if (poly.rows === 4) for (let k = 0; k < 4; k++) pts.push({ x: poly.data32S[k * 2], y: poly.data32S[k * 2 + 1] })
-            const polyArea = pts.length ? cv.contourArea(poly) : 0
+            for (let k = 0; k < poly.rows; k++) pts.push({ x: poly.data32S[k * 2], y: poly.data32S[k * 2 + 1] })
             poly.delete()
-            if (!pts.length) continue
-            const sorted = sortCorners(pts)
-            const angle = worstAngle(sorted)
-            const touching = sorted.filter((q) => q.x < 3 || q.y < 3 || q.x > img.w - 4 || q.y > img.h - 4).length
-            if (angle < 0.5 && touching < 3) {
-              const fit = Math.min(area, polyArea) / Math.max(area, polyArea)
-              const score = (polyArea / frame) * fit * (1 - angle * 0.6) * (1 - touching * 0.15)
-              if (!best || score > best.score) best = { score, inset, corners: sorted }
-            }
-            break
+            if (pts.length === 4) { addQuad(pts); break }
+            if (pts.length < 4 || pts.length > 8) continue
+            // More than 4 sides, as with a folded corner: make the 4 longest ones meet.
+            const four = pts.map((a, k) => ({ k, a, b: pts[(k + 1) % pts.length] })).sort((m, n) => dist(n.a, n.b) - dist(m.a, m.b)).slice(0, 4).sort((m, n) => m.k - n.k)
+            const ls = four.map((q) => lineOf(q.a, q.b))
+            addQuad(ls.map((l, k) => meet(ls[(k + 3) % 4], l)))
           }
         }
         hull.delete()
@@ -97,48 +329,145 @@ const ops = {
     const rgb = keep(new cv.Mat())
     const hsv = keep(new cv.Mat())
     const gray = keep(new cv.Mat())
-    cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY)
-    cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB)
+    cv.cvtColor(soft, gray, cv.COLOR_RGBA2GRAY)
+    cv.cvtColor(soft, rgb, cv.COLOR_RGBA2RGB)
     cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV)
     const hsvParts = keep(new cv.MatVector())
     cv.split(hsv, hsvParts)
     const sat = keep(hsvParts.get(1))
     const kernel = keep(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3)))
     const close = keep(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(9, 9)))
-    const work = keep(new cv.Mat())
     const mask = keep(new cv.Mat())
+    const hough = keep(new cv.Mat())
 
     for (const ch of [gray, sat]) {
-      cv.GaussianBlur(ch, work, new cv.Size(5, 5), 0)
-      const otsu = cv.threshold(work, mask, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU)
+      const otsu = cv.threshold(ch, mask, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU)
       // Closing wipes the printed text, so only the sheet itself is left.
       cv.morphologyEx(mask, mask, ch === gray ? cv.MORPH_CLOSE : cv.MORPH_OPEN, close)
       tryMask(mask)
-      cv.Canny(work, mask, Math.max(12, otsu * 0.25), Math.max(36, otsu * 0.6))
+      cv.Canny(ch, mask, Math.max(12, otsu * 0.25), Math.max(36, otsu * 0.6))
       cv.dilate(mask, mask, kernel)
-      tryMask(mask, 2)
+      tryMask(mask)
+    }
+    // Long straight edges, also very faint ones: white paper on a white table.
+    const short = Math.min(w, h)
+    for (const [ch, lo, hi, turnNo] of [[gray, 6, 16, 0], [sat, 30, 80, 2], [gray, 40, 100, 1]].slice(0, look ? 2 : 3)) {
+      cv.Canny(ch, mask, lo, hi)
+      cv.HoughLinesP(mask, hough, 1, Math.PI / (look ? 120 : 180), 28, short * 0.14, 6)
+      const d = hough.data32S
+      const segs = []
+      for (let i = 0; i < hough.rows; i++) segs.push([{ x: d[i * 4], y: d[i * 4 + 1] }, { x: d[i * 4 + 2], y: d[i * 4 + 3] }])
+      segs.map((s) => [...s, dist(s[0], s[1])]).sort((a, b) => b[2] - a[2]).slice(0, 80).forEach(([a, b, len]) => addLine(a, b, len * judge.plain(a, b) ** 4, turnNo))
+    }
+    for (const q of lines) q.len = Math.max(...Object.values(q.by))
+    lines.sort((a, b) => b.len - a.len)
+    const along = (q) => Math.abs(q.l[0] * lines[0].l[0] + q.l[1] * lines[0].l[1]) > 0.7
+    const most = look ? 7 : 10
+    const top = [...lines.filter(along).slice(0, most), ...lines.filter((q) => !along(q)).slice(0, most)].map((q) => q.l)
+    const pairs = []
+    for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) {
+      const a = top[i], b = top[j], turn = a[0] * b[0] + a[1] * b[1]
+      if (Math.abs(turn) < 0.75) continue
+      // How far apart they are in the middle of the photo
+      const away = Math.abs((a[2] - a[0] * w / 2 - a[1] * h / 2) - Math.sign(turn) * (b[2] - b[0] * w / 2 - b[1] * h / 2))
+      if (away > short * 0.15) pairs.push([a, b])
+    }
+    for (let i = 0; i < pairs.length; i++) for (let j = i + 1; j < pairs.length; j++) {
+      const [a, b] = pairs[i], [c, d] = pairs[j]
+      if (Math.abs(a[0] * c[0] + a[1] * c[1]) > 0.55) continue
+      addQuad([meet(a, c), meet(c, b), meet(b, d), meet(d, a)])
+    }
+
+    // The best few are moved onto the real edges and judged again.
+    let best = null
+    const good = []
+    for (const q of found.sort((a, b) => b.value - a.value).slice(0, look ? 4 : 10)) {
+      let p = q.p
+      for (const reach of [6, 3]) p = judge.refine(p, q.usual, reach)
+      for (const c of [p, q.p]) {
+        const s = judge.score(c)
+        if (!s || s.weakest < 0.35 || s.mean < 0.6 || s.calm < 0.78 || (s.usual < 14 && s.weakest < 0.75)) continue
+        good.push({ ...s, p: c })
+        if (!best || s.value > best.value * 1.001) best = good.at(-1)
+      }
+    }
+    // A dark band at one end (the header of an ID card) belongs to the page: same two corners, only longer.
+    for (const q of good) {
+      const moved = q.p.map((k, i) => dist(k, best.p[i]) > short * 0.02)
+      if (moved.filter(Boolean).length !== 2 || areaOf(q.p) < areaOf(best.p) || areaOf(q.p) > areaOf(best.p) * 1.7 || q.weakest < 0.7 || q.mean < 0.8 || q.calm < 0.8) continue
+      // The longer part must have clear edges of its own.
+      const longer = q.p.flatMap((k, i) => {
+        if (!moved[i]) return []
+        const s = moved[(i + 1) % 4] ? judge.side(best.p[i], k) : judge.side(k, best.p[i])
+        return s ? s.steps : [0]
+      })
+      if (longer.filter((d) => d > best.usual * 0.3).length > longer.length * 0.85) best = q
+    }
+    let sure = !!best && best.weakest > 0.75 && best.mean > 0.9 && best.calm > 0.84 && (best.usual > 12 || best.weakest > 0.95)
+    if (best && !look && best.mean < 0.985) {
+      const p = judge.cover(best.p, best.usual)
+      if (p.some((k, i) => dist(k, best.p[i]) > short * 0.01)) sure = false
+      best.p = p
+    }
+    let seen = null
+    if (best && look) {
+      const [a, b, c, d] = best.p, g = gray.data
+      seen = new Uint8Array(96 * 128)
+      for (let y = 0, i = 0; y < 128; y++) for (let x = 0; x < 96; x++, i++) {
+        const u = 0.05 + (0.9 * x) / 95, v = 0.05 + (0.9 * y) / 127
+        const px = (a.x * (1 - u) + b.x * u) * (1 - v) + (d.x * (1 - u) + c.x * u) * v
+        const py = (a.y * (1 - u) + b.y * u) * (1 - v) + (d.y * (1 - u) + c.y * u) * v
+        seen[i] = g[Math.round(py) * w + Math.round(px)]
+      }
     }
     bin.forEach((m) => m.delete())
     if (!best) return { corners: null }
-    const cx = best.corners.reduce((n, p) => n + p.x, 0) / 4
-    const cy = best.corners.reduce((n, p) => n + p.y, 0) / 4
-    return {
-      corners: best.corners.map((p) => ({
-        x: (p.x - Math.sign(p.x - cx) * best.inset) / (img.w - 1),
-        y: (p.y - Math.sign(p.y - cy) * best.inset) / (img.h - 1),
-      })),
-    }
+    return { corners: best.p.map((p) => ({ x: p.x / (w - 1), y: p.y / (h - 1) })), sure, seen }
+  },
+
+  // How sharp the letters are: about 0.5 and up is crisp, under 0.3 is blurry. null = nothing to judge.
+  sharpness(cv, { img }) {
+    const { w, h } = img
+    const src = toMat(cv, img), gray = new cv.Mat()
+    cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY)
+    cv.GaussianBlur(gray, gray, new cv.Size(3, 3), 0)
+    const g = gray.data
+    // Across and down apart: a shaky photo is only blurry one way.
+    const ways = [[1, w], [w, 1]].map(([go, next]) => {
+      const list = []
+      const R = 7
+      for (let y = 10; y < h - 10; y += 5) for (let x = 10; x < w - 10; x += 5) {
+        let i = y * w + x, lo = 255, hi = 0, most = 0
+        for (let k = -R; k <= R; k++) {
+          const v = g[i + k * go]
+          if (v < lo) lo = v
+          if (v > hi) hi = v
+          const s = Math.abs(g[i + (k + 1) * go] - g[i + (k - 1) * go])
+          if (s > most) most = s
+        }
+        if (hi - lo > 45) list.push(most / (hi - lo))
+      }
+      return list.length > 150 ? list.sort((a, b) => a - b)[Math.floor(list.length * 0.6)] : null
+    }).filter((v) => v !== null)
+    ;[src, gray].forEach((m) => m.delete())
+    return { value: ways.length ? Math.min(...ways) : null }
   },
 
   // Cuts out the page and makes it flat.
-  warp(cv, { img, corners }) {
+  warp(cv, { img, corners, real }) {
     const src = toMat(cv, img)
     const [a, b, c, d] = corners.map((p) => ({ x: p.x * (img.w - 1), y: p.y * (img.h - 1) }))
-    const w = Math.max(40, Math.round(Math.max(dist(a, b), dist(d, c))))
-    const h = Math.max(40, Math.round(Math.max(dist(a, d), dist(b, c))))
+    let w = Math.max(40, Math.round(Math.max(dist(a, b), dist(d, c))))
+    let h = Math.max(40, Math.round(Math.max(dist(a, d), dist(b, c))))
     const from = cv.matFromArray(4, 1, cv.CV_32FC2, [a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y])
     // Trim a hair off each side so no strip of the table shows. Not when the whole photo is used.
     const whole = corners.every((p) => (p.x === 0 || p.x === 1) && (p.y === 0 || p.y === 1))
+    // A tilted photo makes one direction look too short: stretch it back.
+    const ratio = real && !whole && trueRatio([a, b, c, d], img.w, img.h)
+    if (ratio && Math.abs(Math.log((w / h) / ratio)) < 0.9) {
+      if (w / h > ratio) h = Math.min(4000, Math.round(w / ratio))
+      else w = Math.min(4000, Math.round(h * ratio))
+    }
     const t = whole ? 0 : Math.round(Math.max(w, h) * 0.005)
     const to = cv.matFromArray(4, 1, cv.CV_32FC2, [-t, -t, w - 1 + t, -t, w - 1 + t, h - 1 + t, -t, h - 1 + t])
     const m = cv.getPerspectiveTransform(from, to)
@@ -157,17 +486,24 @@ const ops = {
     const long = Math.max(img.w, img.h)
 
     // Paper brightness without the ink: dividing by it removes shadows and yellow light.
-    const flatten = (ch) => {
-      const small = keep(new cv.Mat())
+    const paperOf = (ch) => {
+      const raw = keep(new cv.Mat())
       const k = Math.min(1, 480 / long)
-      cv.resize(ch, small, new cv.Size(Math.max(8, Math.round(img.w * k)), Math.max(8, Math.round(img.h * k))), 0, 0, cv.INTER_AREA)
+      cv.resize(ch, raw, new cv.Size(Math.max(8, Math.round(img.w * k)), Math.max(8, Math.round(img.h * k))), 0, 0, cv.INTER_AREA)
       const se = keep(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(15, 15)))
-      cv.dilate(small, small, se)
+      const small = keep(new cv.Mat())
+      cv.dilate(raw, small, se)
       cv.medianBlur(small, small, 31)
-      // Big solid areas (a dark header, a logo) are not paper: keep them dark.
-      const sorted = Uint8Array.from(small.data).sort()
-      const floor = keep(new cv.Mat(small.rows, small.cols, cv.CV_8UC1, new cv.Scalar(sorted[Math.floor(sorted.length * 0.85)] * 0.7)))
-      cv.max(small, floor, small)
+      return { raw, small, white: Uint8Array.from(small.data).sort()[Math.floor(small.data.length * 0.85)] }
+    }
+    const allGray = keep(new cv.Mat())
+    cv.cvtColor(src, allGray, cv.COLOR_RGBA2GRAY)
+    const shade = findShade(paperOf(allGray))
+    const flatten = (ch) => {
+      const { small, white } = paperOf(ch)
+      // Big solid areas (a dark header, a logo) are not paper: keep them dark. A shadow is paper: make it light.
+      const s = small.data
+      for (let i = 0; i < s.length; i++) s[i] = Math.max(s[i], white * (shade[i] ? 0.1 : 0.7))
       cv.GaussianBlur(small, small, new cv.Size(31, 31), 0)
       const paper = keep(new cv.Mat())
       cv.resize(small, paper, new cv.Size(img.w, img.h), 0, 0, cv.INTER_LINEAR)
@@ -192,21 +528,32 @@ const ops = {
       done.push_back(alpha)
       cv.merge(done, out)
     } else {
-      const gray = keep(new cv.Mat())
-      cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY)
-      const flat = flatten(gray)
+      const flat = flatten(allGray)
       if (name === 'gray') {
         levels(flat, 20, 245)
         cv.cvtColor(flat, out, cv.COLOR_GRAY2RGBA)
       } else {
-        const mask = keep(new cv.Mat())
-        const block = Math.max(15, Math.round(long / 45)) | 1
+        // Black or white is decided halfway between the paper and the ink nearby, so thin small letters stay thin.
         cv.GaussianBlur(flat, flat, new cv.Size(3, 3), 0)
-        cv.adaptiveThreshold(flat, mask, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, block, 14)
-        // Fills solid black areas, which the line above would leave hollow.
-        const solid = keep(new cv.Mat())
-        cv.threshold(flat, solid, 130, 255, cv.THRESH_BINARY)
-        cv.bitwise_and(mask, solid, mask)
+        const f = flat.data
+        const jumps = []
+        for (let i = img.w * 2 + 5; i < f.length - img.w * 2; i += 97) jumps.push(Math.abs(f[i] - (f[i - 3] + f[i + 3]) / 2))
+        const grain = median(jumps) * 1.2 // of a dark, noisy photo
+        const ink = keep(new cv.Mat()), page = keep(new cv.Mat())
+        const reach = Math.max(9, Math.round(long / 90)) | 1
+        const near = keep(cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(reach, reach)))
+        cv.erode(flat, ink, near)
+        cv.blur(ink, ink, new cv.Size(reach, reach))
+        cv.dilate(flat, page, near)
+        cv.blur(page, page, new cv.Size(reach, reach))
+        const mask = keep(new cv.Mat(img.h, img.w, cv.CV_8UC1))
+        const n = ink.data, m = mask.data, now = flat.data, light = page.data
+        const least = Math.max(34, grain * 7)
+        for (let i = 0; i < m.length; i++) {
+          const paper = limit(light[i], 190, 250) // never lower, so solid black areas stay black
+          const cut = paper - Math.max(least, (paper - n[i]) * 0.54)
+          m[i] = limit(128 + (now[i] - cut) * 5, 0, 255)
+        }
         cv.cvtColor(mask, out, cv.COLOR_GRAY2RGBA)
       }
     }

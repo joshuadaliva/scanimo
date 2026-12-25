@@ -21,7 +21,7 @@ function Editor({ draft }) {
   const loupe = useRef()
   const [corners, setCorners] = useState(draft.corners)
   const [drag, setDrag] = useState(null) // { point } while a finger is down
-  const [note, setNote] = useState(draft.found ? '' : 'No paper edges found. Drag the corners to the page.')
+  const [note, setNote] = useState(!draft.found ? 'No paper edges found. Drag the corners to the page.' : draft.blurry ? 'This photo looks blurry. Retake it for clearer text.' : '')
   const { photo } = draft
 
   const zoom = useZoom({ size: contain(photo.width, photo.height, PAD), pad: PAD, grab })

@@ -46,9 +46,10 @@ export default function Document() {
     reorderPages(id, next)
   }
   async function edit(p, n) {
+    const corners = p.check === 'corners'
     try {
-      openDraft({ photo: await readPhoto(p.original), corners: p.corners, rotation: p.rotation, filter: p.filter, docId: id, pageId: p.id, number: n, editing: true, hasAi: !!p.ai })
-      go('/filters')
+      openDraft({ photo: await readPhoto(p.original), corners: p.corners, rotation: p.rotation, filter: p.filter, docId: id, pageId: p.id, number: n, editing: true, hasAi: !!p.ai, realShape: p.realShape, found: !corners })
+      go(corners ? '/crop' : '/filters')
     } catch (e) { setError(e.message) }
   }
 
@@ -75,7 +76,7 @@ export default function Document() {
           }}>
           <SortableContext items={ids} strategy={rectSortingStrategy}>
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-4 gap-y-2">
-              {pages.map((p, i) => <PageCard key={p.id} page={p} n={i + 1} mark={sel.on ? chosen.includes(p.id) : null} onOpen={() => (sel.on ? sel.toggle(p.id) : p.ai ? go(`/compare/${p.id}`) : edit(p, i + 1))} onMenu={() => setSheet({ kind: 'page', pageId: p.id })} />)}
+              {pages.map((p, i) => <PageCard key={p.id} page={p} n={i + 1} mark={sel.on ? chosen.includes(p.id) : null} onOpen={() => (sel.on ? sel.toggle(p.id) : p.ai && !p.check ? go(`/compare/${p.id}`) : p.check === 'blur' ? setSheet({ kind: 'blur', pageId: p.id }) : edit(p, i + 1))} onMenu={() => setSheet({ kind: 'page', pageId: p.id })} />)}
               <li hidden={sel.on}>
                 <button type="button" onClick={() => go(`/camera?doc=${id}`)}
                   className="flex min-h-38 w-full flex-col items-center justify-center gap-2 rounded-[14px] border-2 border-dashed border-edge text-[15px] font-bold">
@@ -114,6 +115,14 @@ export default function Document() {
           </div>
         </Sheet>
       )}
+      {sheet?.kind === 'blur' && page && (
+        <Sheet title={`Page ${at + 1} looks blurry`} onClose={close}>
+          <div>
+            <MenuItem icon="camera" onClick={() => go(`/camera?doc=${id}&page=${page.id}`)}>{page.ai ? 'Retake (removes the AI page)' : 'Retake'}</MenuItem>
+            <MenuItem icon="check" onClick={() => { close(); db.pages.update(page.id, { check: undefined }) }}>Keep it, it is easy to read</MenuItem>
+          </div>
+        </Sheet>
+      )}
       {sheet?.kind === 'delete' && page && (
         <ConfirmSheet title={`Delete page ${at + 1}?`} action="Delete" onClose={close}
           text={pages.length === 1 ? 'This is the only page, so the whole scan will be deleted.' : 'This page will be gone for good.'}
@@ -128,14 +137,17 @@ export default function Document() {
   )
 }
 
+const CHECK = { corners: 'Check corners', blur: 'Looks blurry' }
+
 function PageCard({ page, n, mark, onOpen, onMenu }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: page.id })
   return (
     <li ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }} className={`flex flex-col gap-1 ${isDragging ? 'relative z-10 opacity-90' : ''}`}>
-      <button type="button" ref={setActivatorNodeRef} {...attributes} {...listeners} onClick={onOpen} aria-label={mark === null ? `Open page ${n}` : `Select page ${n}`} aria-pressed={mark === null ? undefined : mark}
+      <button type="button" ref={setActivatorNodeRef} {...attributes} {...listeners} onClick={onOpen} aria-label={`${mark === null ? 'Open' : 'Select'} page ${n}${page.check ? `. ${CHECK[page.check]}` : ''}`} aria-pressed={mark === null ? undefined : mark}
         className={`relative flex aspect-[1/1.414] w-full touch-manipulation items-center justify-center overflow-hidden bg-mat shadow-[0_4px_16px_rgba(18,25,43,0.12)] select-none [-webkit-touch-callout:none] ${mark ? 'ring-4 ring-accent' : ''}`}>
         <BlobImage blob={page.thumb} alt="" className="pointer-events-none size-full object-contain" />
         {page.ai && <AiTag className="absolute bottom-2 left-2" />}
+        {page.check && mark === null && <span className="absolute inset-x-2 top-2 flex items-center justify-center gap-1.5 rounded-lg bg-marker px-2 py-1.5 text-[13px] font-bold text-[#12192b]"><Icon name="alert" size={16} />{CHECK[page.check]}</span>}
         {mark !== null && <Mark on={mark} />}
       </button>
       <div className="flex items-center justify-between text-sm font-bold">

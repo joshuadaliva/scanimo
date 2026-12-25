@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { detect, shrink, warmup } from '../cv'
+import { findPaper, isBlurry, likeness, shrink, warmup } from '../cv'
 import { quickSave, startDraft } from '../draft'
 import { pagesOf } from '../db'
 import { usePhotoUpload } from '../upload'
 import { BlobImage, Button, Icon, IconButton, Notice, Spinner } from '../components/ui'
 
 const HOLD = 1100 // ms the paper must stay still before auto-capture
+const WAIT = 3500 // ms to wait for a sharp picture. After that it is taken anyway, and marked.
+const SAME = 0.78 // below this likeness, another page is in the same place
 const moved = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p.x - b[i].x, p.y - b[i].y)))
 
 export default function Camera() {
@@ -25,6 +27,7 @@ export default function Camera() {
   const [problem, setProblem] = useState('')
   const [quad, setQuad] = useState(null) // points on screen
   const [hold, setHold] = useState(0)
+  const [soft, setSoft] = useState(false) // waiting for a sharp picture
   const [auto, setAuto] = useState(true)
   const [many, setMany] = useState(!!docId && !pageId)
   const [torch, setTorch] = useState(null) // null = this phone can't
@@ -82,8 +85,11 @@ export default function Camera() {
     const photo = shrink(v, v.videoWidth, v.videoHeight, 3000)
     setFlash((n) => n + 1)
     setHold(0)
+    setSoft(false)
     live.current.steadySince = 0
     live.current.taken = live.current.last
+    live.current.takenPage = live.current.page
+    live.current.other = 0
     if (!many) {
       try {
         await startDraft(photo, target.current)
@@ -124,14 +130,20 @@ export default function Camera() {
       const l = live.current
       if (v?.videoWidth && !document.hidden && !l.busy) {
         try {
-          const c = await detect(v, v.videoWidth, v.videoHeight, 320)
-          if (stop) return
+          const { corners: c, seen } = await findPaper(v, v.videoWidth, v.videoHeight, true)
+          if (stop || l.busy) return again()
           const now = performance.now()
           if (c) {
             const still = l.last && moved(c, l.last) < 0.02
             if (!still) l.steadySince = now
             // After a shot, wait for a new page before taking another by itself.
             if (l.taken && moved(c, l.taken) > 0.09) l.taken = null
+            // A stack of papers: the next page lies in the same place, but looks different.
+            l.page = seen
+            if (l.taken && l.takenPage) {
+              l.other = still && likeness(seen, l.takenPage) < SAME ? l.other + 1 : 0
+              if (l.other >= 3) { l.taken = null; l.steadySince = now }
+            }
             l.last = still ? c.map((p, i) => ({ x: (p.x + l.last[i].x) / 2, y: (p.y + l.last[i].y) / 2 })) : c
             l.lost = 0
             const r = box.current.getBoundingClientRect()
@@ -141,17 +153,24 @@ export default function Camera() {
             setQuad(l.last.map((p) => `${(p.x * v.videoWidth * k + dx).toFixed(1)},${(p.y * v.videoHeight * k + dy).toFixed(1)}`).join(' '))
             const part = auto && !l.taken ? Math.min(1, (now - l.steadySince) / HOLD) : 0
             setHold(part)
-            if (part >= 1) shoot.current()
+            if (part >= 1) {
+              const wait = now - l.steadySince < HOLD + WAIT && await isBlurry(v, v.videoWidth, v.videoHeight, l.last)
+              if (stop) return
+              setSoft(wait)
+              if (!wait) shoot.current()
+            } else setSoft(false)
           } else if ((l.lost = (l.lost || 0) + 1) > 2) {
             l.last = null
             l.taken = null
             setQuad(null)
             setHold(0)
+            setSoft(false)
           }
         } catch { /* the notice from warmup() already tells what is wrong */ }
       }
-      if (!stop) timer = setTimeout(look, 90)
+      again()
     }
+    const again = () => { if (!stop) timer = setTimeout(look, 90) }
     look()
     return () => { stop = true; clearTimeout(timer) }
   }, [state, auto])
@@ -197,7 +216,7 @@ export default function Camera() {
 
   const count = pages.length + saving
   const leave = () => (docId ? go(`/doc/${docId}`) : go('/'))
-  const hint = !quad ? 'Point at a paper' : !auto ? 'Page found' : live.current.taken ? 'Saved. Show the next page' : 'Page found. Hold still…'
+  const hint = !quad ? 'Point at a paper' : !auto ? 'Page found' : live.current.taken ? 'Saved. Show the next page' : soft ? 'Blurry. Hold still, or move back a little' : 'Page found. Hold still…'
 
   return (
     <div className="flex h-dvh touch-pan-x touch-pan-y flex-col bg-night text-white">

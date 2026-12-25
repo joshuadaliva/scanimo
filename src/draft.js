@@ -1,5 +1,5 @@
 // The page being worked on, between the camera, corners and filters screens.
-import { applyFilter, detect, rotate, shrink, toBlob, warp, GUESS, WHOLE } from './cv'
+import { applyFilter, findPaper, isBlurry, rotate, shrink, toBlob, warp, GUESS, WHOLE } from './cv'
 import { savePage } from './db'
 
 const RESULT_MAX = 2400
@@ -10,8 +10,9 @@ export const clearDraft = () => { draft = null }
 
 // photo is a canvas. Extra: docId, pageId (when replacing a page), folderId, number
 export async function startDraft(photo, extra = {}) {
-  const found = await detect(photo, photo.width, photo.height)
-  draft = { photo, corners: found || GUESS, found: !!found, rotation: 0, filter: 'magic', flat: null, ...extra }
+  const { corners: found } = await findPaper(photo, photo.width, photo.height)
+  const blurry = await isBlurry(photo, photo.width, photo.height, found || WHOLE)
+  draft = { photo, corners: found || GUESS, found: !!found, blurry, rotation: 0, filter: 'magic', flat: null, ...extra }
   return draft
 }
 export function openDraft(d) {
@@ -21,9 +22,12 @@ export function openDraft(d) {
 export const shapeChanged = (d) =>
   !d.editing || d.rotation % 360 !== d.was.rotation % 360 || JSON.stringify(d.corners) !== JSON.stringify(d.was.corners)
 
+// Pages saved before the shape fix keep their old shape until the corners change, so their AI page still fits.
+const realShape = (d) => !d.editing || !!d.realShape || JSON.stringify(d.corners) !== JSON.stringify(d.was.corners)
+
 export async function flatten(d) {
   if (!d.flat) {
-    const flat = await warp(d.photo, d.corners)
+    const flat = await warp(d.photo, d.corners, realShape(d))
     d.flat = shrink(flat, flat.width, flat.height, RESULT_MAX)
   }
   return d.flat
@@ -44,13 +48,15 @@ export async function saveDraft(d) {
     // The AI page only fits the exact scan it was made from.
     ...(d.pageId && shapeChanged(d) && { ai: undefined, aiText: undefined }),
     result, thumb,
-    corners: d.corners, rotation: d.rotation, filter: d.filter,
+    corners: d.corners, rotation: d.rotation, filter: d.filter, realShape: realShape(d),
+    check: d.check, // what to look at again: 'corners' or 'blur'. Gone once the page is edited or retaken.
     w: done.width, h: done.height,
   })
 }
 
 // Used by "Many pages": finds the edges and saves without stopping at each screen.
 export async function quickSave(photo, extra) {
-  const found = await detect(photo, photo.width, photo.height)
-  return saveDraft({ photo, corners: found || WHOLE, rotation: 0, filter: 'magic', flat: null, ...extra })
+  const { corners, sure } = await findPaper(photo, photo.width, photo.height)
+  const blurry = await isBlurry(photo, photo.width, photo.height, corners || WHOLE)
+  return saveDraft({ photo, corners: corners || WHOLE, check: !sure ? 'corners' : blurry ? 'blur' : undefined, rotation: 0, filter: 'magic', flat: null, ...extra })
 }
