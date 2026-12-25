@@ -1,7 +1,7 @@
 // AI pages as a Word file: real paragraphs and tables, placed where they are on the paper.
 import { newCanvas, readPhoto } from '../cv'
 import { makeZip } from '../zip'
-import { FONTS, lineWidths, loadFonts, measure, parse, plain } from './layout'
+import { FONTS, indentOf, lineWidths, loadFonts, measure, parse, plain } from './layout'
 
 const tw = (pt) => Math.round(pt * 20) // twips
 const emu = (pt) => Math.round(pt * 12700)
@@ -13,8 +13,8 @@ const run = (r, t) => {
   return `<w:r><w:rPr><w:rFonts w:ascii="${f}" w:hAnsi="${f}" w:cs="${f}"/>${r.bold ? '<w:b/>' : ''}${r.italic ? '<w:i/>' : ''}<w:color w:val="${hex(t.color)}"/><w:sz w:val="${Math.round(t.size * 2)}"/><w:szCs w:val="${Math.round(t.size * 2)}"/>${r.underline ? '<w:u w:val="single"/>' : ''}</w:rPr><w:t xml:space="preserve">${esc(r.t)}</w:t></w:r>`
 }
 const runs = (line, t) => line.map((r) => run(r, t)).join('')
-const para = ({ before = 0, line, tabs = '', left = 0, right = 0, jc = 'left', inner = '' }) =>
-  `<w:p><w:pPr>${tabs && `<w:tabs>${tabs}</w:tabs>`}<w:spacing w:before="${tw(before)}" w:after="0" w:line="${Math.max(20, tw(line))}" w:lineRule="exact"/><w:ind w:left="${tw(left)}" w:right="${tw(right)}"/><w:jc w:val="${jc}"/></w:pPr>${inner}</w:p>`
+const para = ({ before = 0, line, tabs = '', left = 0, first = 0, right = 0, jc = 'left', inner = '' }) =>
+  `<w:p><w:pPr>${tabs && `<w:tabs>${tabs}</w:tabs>`}<w:spacing w:before="${tw(before)}" w:after="0" w:line="${Math.max(20, tw(line))}" w:lineRule="exact"/><w:ind w:left="${tw(left)}" w:right="${tw(right)}"${first ? ` w:firstLine="${tw(first)}"` : ''}/><w:jc w:val="${jc}"/></w:pPr>${inner}</w:p>`
 const gap = (h, extra = '') => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="${Math.max(20, tw(h))}" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr>${extra}</w:pPr></w:p>`
 
 const rows = (t) => t.text.split('\n').length
@@ -31,6 +31,7 @@ function paragraphs(t) {
   const lines = parse(t)
   const words = plain(t.text).split('\n')
   const widths = lineWidths(t)
+  widths[0] += indentOf(t) / t.size
   // The printed width. A line that got longer by editing does not count.
   const widest = Math.min(Math.max(...widths), (t.w / t.size) * 1.04)
   const full = widths.filter((w, i) => w > widest * 0.88 && words[i].length > 30).length
@@ -105,7 +106,7 @@ function flow(items, area, y) {
           left = t.x - area.x
           right = p.n > 1 ? Math.max(-(area.spare || 0), end - (t.x + (t.align === 'justify' ? Math.max(p.tight * 1.004, Math.min(t.w / t.size, p.tight + (p.room - p.tight) * 0.3)) * t.size : wide))) : spill(wide)
         }
-        xml += para({ before: i ? 0 : before, line: t.lh, left: Math.max(0, left), right, jc: t.align === 'justify' ? 'both' : t.align, inner: runs(p.runs, t) })
+        xml += para({ before: i ? 0 : before, line: t.lh, left: Math.max(0, left), first: i ? 0 : indentOf(t), right, jc: t.align === 'justify' ? 'both' : t.align, inner: runs(p.runs, t) })
         y += p.n * t.lh
       })
       y += before
@@ -127,7 +128,7 @@ function flow(items, area, y) {
       const widths = lineWidths(t)
       return parse(t).map((l, i) => {
         const wide = widths[i] * t.size
-        const x = t.align === 'center' ? t.x + (t.w - wide) / 2 : t.align === 'right' ? t.x + t.w - wide : t.x
+        const x = t.align === 'center' ? t.x + (t.w - wide) / 2 : t.align === 'right' ? t.x + t.w - wide : t.x + (i ? 0 : indentOf(t))
         return { x, r: x + wide, y: t.base + i * t.lh, size: t.size, align: t.align, xml: runs(l, t) }
       })
     }).sort((a, b) => a.y - b.y)
