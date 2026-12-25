@@ -7,6 +7,8 @@ import Library from './screens/Library'
 import Camera from './screens/Camera'
 import Crop from './screens/Crop'
 import Filters from './screens/Filters'
+import Erase from './screens/Erase'
+import Viewer from './screens/Viewer'
 import Document from './screens/Document'
 import Settings from './screens/Settings'
 import AiSetup from './screens/AiSetup'
@@ -23,6 +25,8 @@ createRoot(document.getElementById('root')).render(
       <Route path="/camera" element={<Camera />} />
       <Route path="/crop" element={<Crop />} />
       <Route path="/filters" element={<Filters />} />
+      <Route path="/erase" element={<Erase />} />
+      <Route path="/view/:pageId" element={<Viewer />} />
       <Route path="/doc/:id" element={<Document />} />
       <Route path="/ai/:id" element={<AiSetup />} />
       <Route path="/ai/:id/run" element={<AiRun />} />

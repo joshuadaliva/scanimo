@@ -7,7 +7,8 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)')
 // size(box) gives the content's normal size for the free space { w, h }.
 // grab(e) may take a one-finger drag for itself: return { move({ dx, dy }), end(done) }. Otherwise the page is moved.
 // onTap(point, e) gets the point in content pixels at normal size.
-export function useZoom({ size, pad = 0, grab, onTap }) {
+// twice = false turns off zooming with a double tap.
+export function useZoom({ size, pad = 0, grab, onTap, twice = true }) {
   const area = useRef()
   const [box, setBox] = useState({ w: 0, h: 0 })
   const [view, setView] = useState({ k: 1, x: 0, y: 0 })
@@ -115,7 +116,7 @@ export function useZoom({ size, pad = 0, grab, onTap }) {
     const p = spot(e)
     if (!a.moved) {
       const t = lastTap.current
-      if (e.timeStamp - t.t < 320 && Math.hypot(p.x - t.x, p.y - t.y) < 30) {
+      if (twice && e.timeStamp - t.t < 320 && Math.hypot(p.x - t.x, p.y - t.y) < 30) {
         lastTap.current = { t: 0, x: 0, y: 0 }
         return glide(now.current.k < 1.05 ? around(2.5, p) : { k: min, x: 0, y: 0 })
       }
