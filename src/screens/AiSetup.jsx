@@ -15,6 +15,9 @@ function Toggle({ title, text, on, onChange }) {
   )
 }
 
+// A5 is only offered here when it is the size picked in Settings.
+const { a5, ...USUAL } = PAPERS
+
 export default function AiSetup() {
   const id = Number(useParams().id)
   const q = useSearchParams()[0]
@@ -47,7 +50,7 @@ export default function AiSetup() {
           <h2 className="text-[26px] leading-tight font-extrabold tracking-tight">Pick your <span className="bg-marker px-1 text-[#12192b]">paper size</span></h2>
           <p className="text-[15px] leading-normal text-muted">AI rebuilds the page as real text, laid out like the original paper.</p>
         </div>
-        <PaperPicker papers={PAPERS} value={paper} onChange={setPaper} />
+        <PaperPicker papers={getPaper() === 'a5' ? { a5, ...USUAL } : USUAL} value={paper} onChange={setPaper} />
         <div className="divide-y divide-line rounded-2xl border border-line bg-surface">
           <Toggle title="Match fonts" text="Uses the closest font. Off: Arial style for everything" on={fonts} onChange={setFonts} />
           <Toggle title="Keep logos and signatures" text="Copied from your scan, never redrawn" on={images} onChange={setImages} />

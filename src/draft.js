@@ -2,8 +2,15 @@
 import { applyFilter, findPaper, isBlurry, readPhoto, rotate, shrink, toBlob, warp, GUESS, WHOLE } from './cv'
 import { savePage } from './db'
 import { erased, moveStrokes } from './erase'
+import { filterPref, qualityPref } from './prefs'
 
-const RESULT_MAX = 2400
+// max = longest side of the finished page in pixels. page and photo = JPG quality.
+const QUALITY = {
+  small: { max: 1600, page: 0.75, photo: 0.8 },
+  balanced: { max: 2400, page: 0.88, photo: 0.9 },
+  best: { max: 3000, page: 0.95, photo: 0.95 },
+}
+const qualityOf = (d) => QUALITY[d.quality] || QUALITY.balanced
 
 let draft = null
 export const getDraft = () => draft
@@ -13,7 +20,7 @@ export const clearDraft = () => { draft = null }
 export async function startDraft(photo, extra = {}) {
   const { corners: found } = await findPaper(photo, photo.width, photo.height)
   const blurry = await isBlurry(photo, photo.width, photo.height, found || WHOLE)
-  draft = { photo, corners: found || GUESS, found: !!found, blurry, rotation: 0, filter: 'magic', flat: null, ...extra }
+  draft = { photo, corners: found || GUESS, found: !!found, blurry, rotation: 0, filter: filterPref.get(), quality: qualityPref.get(), flat: null, ...extra }
   return draft
 }
 // Opens a saved page. Nothing is read or worked out yet, so the next screen shows at once.
@@ -21,7 +28,7 @@ export async function startDraft(photo, extra = {}) {
 export function openPage(p, number, back) {
   draft = {
     flat: null, photo: null, source: p.original, saved: p.result,
-    corners: p.corners, rotation: p.rotation, filter: p.filter, erase: p.erase || [], realShape: p.realShape,
+    corners: p.corners, rotation: p.rotation, filter: p.filter, quality: p.quality, erase: p.erase || [], realShape: p.realShape,
     was: { corners: p.corners, rotation: p.rotation, filter: p.filter },
     docId: p.docId, pageId: p.id, number, editing: true, hasAi: !!p.ai, found: p.check !== 'corners', back: back || `/doc/${p.docId}`,
   }
@@ -49,7 +56,7 @@ export async function flatten(d) {
   if (d.flat) return d.flat
   const job = (d.making ||= (async () => {
     const flat = await warp(await photoOf(d), d.corners, realShape(d))
-    return shrink(flat, flat.width, flat.height, RESULT_MAX)
+    return shrink(flat, flat.width, flat.height, qualityOf(d).max)
   })())
   try {
     const flat = await job
@@ -73,8 +80,8 @@ export async function saveDraft(d) {
   const keepPhoto = d.editing
   const done = rotate(erased(await fullLook(d, d.filter), d.erase), d.rotation)
   const [original, result, thumb] = await Promise.all([
-    keepPhoto ? null : toBlob(d.photo, 0.9),
-    toBlob(done),
+    keepPhoto ? null : toBlob(d.photo, qualityOf(d).photo),
+    toBlob(done, qualityOf(d).page),
     toBlob(shrink(done, done.width, done.height, 480), 0.82),
   ])
   return savePage({
@@ -83,7 +90,7 @@ export async function saveDraft(d) {
     // The AI page only fits the exact scan it was made from.
     ...(d.pageId && shapeChanged(d) && { ai: undefined, aiText: undefined }),
     result, thumb,
-    corners: d.corners, rotation: d.rotation, filter: d.filter, realShape: realShape(d),
+    corners: d.corners, rotation: d.rotation, filter: d.filter, quality: d.quality, realShape: realShape(d),
     erase: d.erase?.length ? d.erase : undefined,
     check: d.check, // what to look at again: 'corners' or 'blur'. Gone once the page is edited or retaken.
     w: done.width, h: done.height,
@@ -94,5 +101,5 @@ export async function saveDraft(d) {
 export async function quickSave(photo, extra) {
   const { corners, sure } = await findPaper(photo, photo.width, photo.height)
   const blurry = await isBlurry(photo, photo.width, photo.height, corners || WHOLE)
-  return saveDraft({ photo, corners: corners || WHOLE, check: !sure ? 'corners' : blurry ? 'blur' : undefined, rotation: 0, filter: 'magic', flat: null, ...extra })
+  return saveDraft({ photo, corners: corners || WHOLE, check: !sure ? 'corners' : blurry ? 'blur' : undefined, rotation: 0, filter: filterPref.get(), quality: qualityPref.get(), flat: null, ...extra })
 }

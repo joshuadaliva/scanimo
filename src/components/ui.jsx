@@ -41,6 +41,14 @@ const PATHS = {
   before: 'M15 5l-7 7 7 7',
   after: 'M9 5l7 7-7 7',
   eraser: 'M9 19h11M5 14l8.500-9 6 5.500L12 19H8.500zM9.200 9.600l6 5.400',
+  paper: 'M6 3h8l4 4v14H6zM14 3v4h4',
+  spark: 'M12 3l1.900 5.100L19 10l-5.100 1.900L12 17l-1.900-5.100L5 10l5.100-1.900zM19 16v4M17 18h4',
+  info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 11v5.500M12 7.600h.01',
+  filter: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 3v18M12 8h7.500M12 12h9M12 16h7.500',
+  quality: 'M4 18v-4M10 18v-8M16 18V6M21 18H3',
+  name: 'M4 20h16M6 16l1-4 8.500-8.500 3 3L10 15z',
+  moon: 'M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z',
+  disk: 'M20 6c0 1.700-3.600 3-8 3S4 7.700 4 6s3.600-3 8-3 8 1.300 8 3M4 6v12c0 1.700 3.600 3 8 3s8-1.300 8-3V6M4 12c0 1.700 3.600 3 8 3s8-1.300 8-3',
   zoom: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0M20 20l-3.500-3.500M11 8v6M8 11h6',
 }
 
@@ -242,7 +250,7 @@ export function Select({ label, value, onChange, children, className = '' }) {
 
 export function PaperPicker({ value, onChange, papers }) {
   return (
-    <div role="group" aria-label="Paper size" className="grid grid-cols-4 gap-2">
+    <div role="group" aria-label="Paper size" className={Object.keys(papers).length > 4 ? '-mx-5 grid auto-cols-[76px] grid-flow-col gap-2 overflow-x-auto px-5 py-0.5 [scrollbar-width:none]' : 'grid grid-cols-4 gap-2'}>
       {Object.entries(papers).map(([id, p]) => {
         const on = id === value
         return (
