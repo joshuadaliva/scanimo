@@ -1,16 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core'
 import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { db, deleteDoc, deletePages, pagesOf, reorderPages, updateDoc } from '../db'
-import { readPhoto } from '../cv'
-import { openDraft } from '../draft'
+import { getDraft, openPage } from '../draft'
 import { Mark, SelectHeader, useSelection } from '../select'
-import { canShare, makeFiles, saveFiles } from '../export'
 import { keyWorks } from '../prefs'
-import { AiTag, BlobImage, Button, ConfirmSheet, Field, Icon, IconButton, KeyNotice, MenuItem, NameSheet, Notice, OFF, Sheet, TopBar } from '../components/ui'
+import ExportSheet from '../components/ExportSheet'
+import { AiTag, BlobImage, Button, ConfirmSheet, Icon, IconButton, KeyNotice, MenuItem, NameSheet, Notice, OFF, Sheet, TopBar } from '../components/ui'
 
 export default function Document() {
   const id = Number(useParams().id)
@@ -18,7 +17,6 @@ export default function Document() {
   const data = useLiveQuery(async () => ({ doc: await db.docs.get(id), pages: await pagesOf(id) }), [id])
   const [order, setOrder] = useState(null) // keeps the new order on screen while it saves
   const [sheet, setSheet] = useState(null)
-  const [error, setError] = useState('')
   const [note, setNote] = useState(useLocation().state?.note) // pages the AI scan skipped
   const sel = useSelection()
   const sensors = useSensors(
@@ -45,12 +43,10 @@ export default function Document() {
     setOrder(next)
     reorderPages(id, next)
   }
-  async function edit(p, n) {
-    const corners = p.check === 'corners'
-    try {
-      openDraft({ photo: await readPhoto(p.original), corners: p.corners, rotation: p.rotation, filter: p.filter, docId: id, pageId: p.id, number: n, editing: true, hasAi: !!p.ai, realShape: p.realShape, found: !corners })
-      go(corners ? '/crop' : '/filters')
-    } catch (e) { setError(e.message) }
+  function edit(p, n, erase) {
+    openPage(p, n)
+    if (erase) getDraft().only = 'erase'
+    go(erase ? '/erase' : p.check === 'corners' ? '/crop' : '/filters')
   }
 
   const remove = async (list) => {
@@ -76,7 +72,7 @@ export default function Document() {
           }}>
           <SortableContext items={ids} strategy={rectSortingStrategy}>
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-4 gap-y-2">
-              {pages.map((p, i) => <PageCard key={p.id} page={p} n={i + 1} mark={sel.on ? chosen.includes(p.id) : null} onOpen={() => (sel.on ? sel.toggle(p.id) : p.ai && !p.check ? go(`/compare/${p.id}`) : p.check === 'blur' ? setSheet({ kind: 'blur', pageId: p.id }) : edit(p, i + 1))} onMenu={() => setSheet({ kind: 'page', pageId: p.id })} />)}
+              {pages.map((p, i) => <PageCard key={p.id} page={p} n={i + 1} mark={sel.on ? chosen.includes(p.id) : null} onOpen={() => (sel.on ? sel.toggle(p.id) : p.check === 'blur' ? setSheet({ kind: 'blur', pageId: p.id }) : p.check ? edit(p, i + 1) : go(`/view/${p.id}`))} onMenu={() => setSheet({ kind: 'page', pageId: p.id })} />)}
               <li hidden={sel.on}>
                 <button type="button" onClick={() => go(`/camera?doc=${id}`)}
                   className="flex min-h-38 w-full flex-col items-center justify-center gap-2 rounded-[14px] border-2 border-dashed border-edge text-[15px] font-bold">
@@ -107,7 +103,9 @@ export default function Document() {
             {page.ai
               ? <MenuItem icon="marker" onClick={() => go(`/compare/${page.id}`)}>Open AI page</MenuItem>
               : <MenuItem icon="marker" disabled={!aiReady} onClick={() => go(`/ai/${id}?pages=${page.id}`)}>Scan this page with AI</MenuItem>}
-            <MenuItem icon="crop" onClick={() => { close(); edit(page, at + 1) }}>Edit corners, filter or rotation</MenuItem>
+            <MenuItem icon="share" onClick={() => setSheet({ kind: 'export', chosen: [page.id] })}>Export this page</MenuItem>
+            <MenuItem icon="eraser" onClick={() => edit(page, at + 1, true)}>Erase marks</MenuItem>
+            <MenuItem icon="crop" onClick={() => edit(page, at + 1)}>Edit corners, filter or rotation</MenuItem>
             <MenuItem icon="camera" onClick={() => go(`/camera?doc=${id}&page=${page.id}`)}>{page.ai ? 'Retake (removes the AI page)' : 'Retake'}</MenuItem>
             <MenuItem icon="prev" disabled={at === 0} onClick={() => { arrange(at, at - 1); close() }}>Move earlier</MenuItem>
             <MenuItem icon="next" disabled={at === pages.length - 1} onClick={() => { arrange(at, at + 1); close() }}>Move later</MenuItem>
@@ -132,7 +130,7 @@ export default function Document() {
         <ConfirmSheet title={`Delete ${chosen.length} ${chosen.length === 1 ? 'page' : 'pages'}?`} action="Delete" onClose={close} onYes={() => remove(chosen)}
           text={chosen.length === ids.length ? 'These are all the pages, so the whole scan will be deleted.' : 'They will be gone for good.'} />
       )}
-      <Notice onClose={() => { setError(''); setNote('') }}>{error || note}</Notice>
+      <Notice onClose={() => setNote('')}>{note}</Notice>
     </div>
   )
 }
@@ -155,92 +153,5 @@ function PageCard({ page, n, mark, onOpen, onMenu }) {
         <IconButton icon="dots" label={`Page ${n} options`} className={`-mr-3 text-muted ${mark === null ? '' : 'invisible'}`} onClick={onMenu} />
       </div>
     </li>
-  )
-}
-
-const list = (n) => `${n.length > 1 ? 'pages' : 'page'} ${n.join(', ')}`
-
-function ExportSheet({ doc, pages, start, onClose }) {
-  const [ids, setIds] = useState(start)
-  const [choose, setChoose] = useState(start.length < pages.length)
-  const [typed, setTyped] = useState(null) // the user's own file name
-  const [wish, setFormat] = useState('pdf')
-  const [files, setFiles] = useState(null)
-  const [useAi, setUseAi] = useState(true)
-  const [missing, setMissing] = useState([])
-  const [error, setError] = useState('')
-
-  const chosen = useMemo(() => pages.map((p, i) => ({ ...p, n: i + 1 })).filter((p) => !choose || ids.includes(p.id)), [pages, ids, choose])
-  const some = chosen.length < pages.length
-  const hasAi = chosen.some((p) => p.ai)
-  const format = wish === 'docx' && !hasAi ? 'pdf' : wish
-  const name = typed ?? doc.name + (some && chosen.length ? ` - ${list(chosen.map((p) => p.n))}` : '')
-  const noAi = chosen.filter((p) => !p.ai).map((p) => p.n)
-
-  // Made ahead of time: phones only allow sharing right after a tap.
-  useEffect(() => {
-    let off = false
-    setFiles(null)
-    setError('')
-    if (!chosen.length) return
-    const wait = setTimeout(async () => {
-      try {
-        const r = await makeFiles(chosen, format, name, useAi, typed ?? doc.name)
-        if (!off) { setFiles(r.files); setMissing(r.missing) }
-      } catch { if (!off) setError('The file could not be made. Try again.') }
-    }, 250)
-    return () => { off = true; clearTimeout(wait) }
-  }, [chosen, format, name, useAi])
-
-  const share = async () => {
-    try { await navigator.share({ files, title: name }) } catch (e) { if (e.name !== 'AbortError') setError('Sharing did not work. Use Save instead.') }
-  }
-  const count = some && chosen.length ? ` ${chosen.length} ${chosen.length === 1 ? 'page' : 'pages'}` : ''
-  const tabs = (label, options, now, pick) => (
-    <div role="group" aria-label={label} className="flex gap-1 rounded-2xl border border-line p-[5px]">
-      {options.map(([v, text, off]) => (
-        <button key={text} type="button" disabled={off} aria-pressed={now === v} onClick={() => pick(v)}
-          className={`h-11 flex-1 rounded-[11px] text-[15px] disabled:opacity-45 ${now === v ? 'bg-ink font-bold text-surface' : 'font-semibold'}`}>{text}</button>
-      ))}
-    </div>
-  )
-  return (
-    <Sheet title="Export" onClose={onClose}>
-      <Field label="File name" value={name} onChange={setTyped} />
-      {tabs('File type', [['pdf', 'PDF'], ['jpg', 'JPG'], ['docx', 'Word', !hasAi]], format, setFormat)}
-      {!hasAi && <p className="-mt-2 text-sm text-muted">For Word, use Scan with AI first.</p>}
-      {pages.length > 1 && (
-        <div className="flex flex-col gap-2.5">
-          {tabs('Pages', [[false, `All pages (${pages.length})`], [true, 'Choose pages']], choose, setChoose)}
-          {choose && (
-            <div className="-mx-5 flex gap-3 overflow-x-auto px-5 py-1.5 [scrollbar-width:none]">
-              {pages.map((p, i) => {
-                const on = ids.includes(p.id)
-                return (
-                  <button key={p.id} type="button" aria-pressed={on} aria-label={`Page ${i + 1}`} onClick={() => setIds(on ? ids.filter((x) => x !== p.id) : [...ids, p.id])}
-                    className={`relative h-28 w-20 shrink-0 overflow-hidden rounded-md bg-mat ${on ? 'ring-3 ring-accent' : 'opacity-60 ring-1 ring-line'}`}>
-                    <BlobImage blob={p.thumb} alt="" className="size-full object-contain" />
-                    <Mark on={on} />
-                    <span className="absolute bottom-1 left-1 rounded bg-night2 px-1.5 text-xs font-bold text-white">{i + 1}</span>
-                  </button>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      )}
-      {hasAi && format !== 'docx' && tabs('Version', [[true, 'AI page'], [false, 'Original scan']], useAi, setUseAi)}
-      {hasAi && (useAi || format === 'docx') && noAi.length > 0 && (
-        <p className="text-sm leading-normal text-muted">{list(noAi).replace('p', 'P')} {noAi.length > 1 ? 'have no AI version, so their scans are' : 'has no AI version, so its scan is'} used{format === 'docx' ? ' as a picture' : ''}.</p>
-      )}
-      {useAi && format === 'pdf' && missing.length > 0 && (
-        <p role="alert" className="text-sm font-semibold text-danger">These characters are not in the PDF fonts and show as “?”: {missing.slice(0, 12).join(' ')}. Use JPG or Original scan instead.</p>
-      )}
-      {error && <p role="alert" className="text-sm font-semibold text-danger">{error}</p>}
-      <div className="flex gap-2.5">
-        <Button icon="down" className="min-w-0 flex-1" look={files && canShare(files) ? 'plain' : 'primary'} disabled={!files} onClick={() => saveFiles(files)}>{chosen.length ? `Save${files && canShare(files) ? '' : count}` : 'Choose a page'}</Button>
-        {files && canShare(files) && <Button icon="share" className="min-w-0 flex-1" onClick={share}>Share{count}</Button>}
-      </div>
-    </Sheet>
   )
 }

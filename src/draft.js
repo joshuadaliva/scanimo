@@ -1,6 +1,7 @@
 // The page being worked on, between the camera, corners and filters screens.
-import { applyFilter, findPaper, isBlurry, rotate, shrink, toBlob, warp, GUESS, WHOLE } from './cv'
+import { applyFilter, findPaper, isBlurry, readPhoto, rotate, shrink, toBlob, warp, GUESS, WHOLE } from './cv'
 import { savePage } from './db'
+import { erased, moveStrokes } from './erase'
 
 const RESULT_MAX = 2400
 
@@ -15,8 +16,27 @@ export async function startDraft(photo, extra = {}) {
   draft = { photo, corners: found || GUESS, found: !!found, blurry, rotation: 0, filter: 'magic', flat: null, ...extra }
   return draft
 }
-export function openDraft(d) {
-  draft = { flat: null, found: true, was: { corners: d.corners, rotation: d.rotation }, ...d }
+// Opens a saved page. Nothing is read or worked out yet, so the next screen shows at once.
+// back = the screen to return to, instead of the scan.
+export function openPage(p, number, back) {
+  draft = {
+    flat: null, photo: null, source: p.original, saved: p.result,
+    corners: p.corners, rotation: p.rotation, filter: p.filter, erase: p.erase || [], realShape: p.realShape,
+    was: { corners: p.corners, rotation: p.rotation, filter: p.filter },
+    docId: p.docId, pageId: p.id, number, editing: true, hasAi: !!p.ai, found: p.check !== 'corners', back: back || `/doc/${p.docId}`,
+  }
+}
+export async function photoOf(d) {
+  if (!d.photo) {
+    d.reading ||= readPhoto(d.source)
+    try { d.photo = await d.reading } finally { d.reading = null }
+  }
+  return d.photo
+}
+export function setCorners(d, corners) {
+  if (JSON.stringify(corners) === JSON.stringify(d.corners)) return
+  d.erase = moveStrokes(d.erase, d.corners, corners)
+  Object.assign(d, { corners, flat: null, making: null, full: null, tiny: null, saved: null })
 }
 
 export const shapeChanged = (d) =>
@@ -26,17 +46,32 @@ export const shapeChanged = (d) =>
 const realShape = (d) => !d.editing || !!d.realShape || JSON.stringify(d.corners) !== JSON.stringify(d.was.corners)
 
 export async function flatten(d) {
-  if (!d.flat) {
-    const flat = await warp(d.photo, d.corners, realShape(d))
-    d.flat = shrink(flat, flat.width, flat.height, RESULT_MAX)
+  if (d.flat) return d.flat
+  const job = (d.making ||= (async () => {
+    const flat = await warp(await photoOf(d), d.corners, realShape(d))
+    return shrink(flat, flat.width, flat.height, RESULT_MAX)
+  })())
+  try {
+    const flat = await job
+    if (d.making === job) { d.flat = flat; d.making = null }
+    return flat
+  } catch (e) {
+    if (d.making === job) d.making = null
+    throw e
   }
-  return d.flat
+}
+
+// The page in full size with one look, without the eraser. The last one is remembered.
+export async function fullLook(d, filter) {
+  const flat = await flatten(d)
+  if (d.full?.filter !== filter || d.full.flat !== flat) d.full = { filter, flat, canvas: await applyFilter(flat, filter) }
+  return d.full.canvas
 }
 
 export async function saveDraft(d) {
   // Same photo, only edited: keep the stored original as it is.
   const keepPhoto = d.editing
-  const done = rotate(await applyFilter(await flatten(d), d.filter), d.rotation)
+  const done = rotate(erased(await fullLook(d, d.filter), d.erase), d.rotation)
   const [original, result, thumb] = await Promise.all([
     keepPhoto ? null : toBlob(d.photo, 0.9),
     toBlob(done),
@@ -49,6 +84,7 @@ export async function saveDraft(d) {
     ...(d.pageId && shapeChanged(d) && { ai: undefined, aiText: undefined }),
     result, thumb,
     corners: d.corners, rotation: d.rotation, filter: d.filter, realShape: realShape(d),
+    erase: d.erase?.length ? d.erase : undefined,
     check: d.check, // what to look at again: 'corners' or 'blur'. Gone once the page is edited or retaken.
     w: done.width, h: done.height,
   })

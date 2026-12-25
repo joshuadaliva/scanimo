@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { GUESS, WHOLE, detect, validCorners } from '../cv'
-import { getDraft } from '../draft'
+import { getDraft, photoOf, setCorners as keepCorners } from '../draft'
 import { contain, useZoom } from '../zoom'
-import { Button, Icon, Notice, TopBar } from '../components/ui'
+import { Button, Icon, Notice, Spinner, TopBar } from '../components/ui'
 
 const NAMES = ['Top left', 'Top right', 'Bottom right', 'Bottom left']
 const SIDES = ['Top', 'Right', 'Bottom', 'Left']
@@ -12,7 +12,23 @@ const clamp = (n) => Math.min(1, Math.max(0, n))
 
 export default function Crop() {
   const draft = getDraft()
-  return draft ? <Editor draft={draft} /> : <Navigate to="/" replace />
+  const go = useNavigate()
+  const [ready, setReady] = useState(!!draft?.photo)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let off = false
+    if (draft && !ready) photoOf(draft).then(() => { if (!off) setReady(true) }, (e) => { if (!off) setError(e.message) })
+    return () => { off = true }
+  }, [])
+  if (!draft) return <Navigate to="/" replace />
+  if (ready) return <Editor draft={draft} />
+  return (
+    <div className="flex h-dvh flex-col bg-night text-white">
+      <TopBar title="Adjust corners" onBack={() => go(-1)} />
+      <div className="flex flex-1 items-center justify-center">{!error && <Spinner />}</div>
+      <Notice onClose={() => go(-1)}>{error}</Notice>
+    </div>
+  )
 }
 
 function Editor({ draft }) {
@@ -110,8 +126,7 @@ function Editor({ draft }) {
   }
   function next() {
     if (!validCorners(corners)) return setNote('The corners are crossed. Drag them back to the page’s corners.')
-    draft.corners = corners
-    draft.flat = null
+    keepCorners(draft, corners)
     go('/filters')
   }
   const retake = () => {

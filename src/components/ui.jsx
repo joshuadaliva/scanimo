@@ -38,6 +38,9 @@ const PATHS = {
   aligncenter: 'M4 6h16M7 12h10M6 18h12',
   alignright: 'M4 6h16M10 12h10M7 18h13',
   chevron: 'M7 10l5 5 5-5',
+  before: 'M15 5l-7 7 7 7',
+  after: 'M9 5l7 7-7 7',
+  eraser: 'M9 19h11M5 14l8.500-9 6 5.500L12 19H8.500zM9.200 9.600l6 5.400',
   zoom: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0M20 20l-3.500-3.500M11 8v6M8 11h6',
 }
 

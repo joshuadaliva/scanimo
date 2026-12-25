@@ -18,7 +18,7 @@ export default function AiCompare() {
   const ready = useFonts(page?.ai?.items)
   const scan = useBlobUrl(page?.result)
   const [split, setSplit] = useState(50)
-  const note = useLocation().state?.note
+  const { note, back } = useLocation().state || {}
   const [closed, setClosed] = useState(false)
   const ai = page?.ai
 
@@ -31,12 +31,12 @@ export default function AiCompare() {
   const next = data.all.find((p) => p.id !== pageId && p.ai && !p.ai.checked)
   async function good() {
     await markChecked(pageId, ai)
-    if (next) { setSplit(50); go(`/compare/${next.id}`, { replace: true }) } else go(`/doc/${page.docId}`)
+    if (next) { setSplit(50); go(`/compare/${next.id}`, { replace: true }) } else go(back || `/doc/${page.docId}`)
   }
 
   return (
     <div className="flex h-dvh touch-pan-x touch-pan-y flex-col">
-      <TopBar title={ai.checked ? `Page ${n}` : `Check page ${n}`} onBack={() => go(`/doc/${page.docId}`)}>
+      <TopBar title={ai.checked ? `Page ${n}` : `Check page ${n}`} onBack={() => go(back || `/doc/${page.docId}`)}>
         <IconButton icon="right" label="Redo with AI" onClick={() => go(`/ai/${page.docId}?page=${pageId}`)} />
       </TopBar>
       <div className="flex justify-between px-5 pb-1 text-sm font-bold">
@@ -60,7 +60,7 @@ export default function AiCompare() {
           <div className="flex gap-2.5">
             <Button look="plain" icon="pen" className="flex-1" onClick={() => go(`/edit/${pageId}${unsure[0] ? `?item=${unsure[0].id}` : ''}`)}>{unsure.length ? 'Fix text' : 'Edit text'}</Button>
             {ai.checked
-              ? <Button className="flex-1" onClick={() => go(`/doc/${page.docId}`)}>Done</Button>
+              ? <Button className="flex-1" onClick={() => go(back || `/doc/${page.docId}`)}>Done</Button>
               : <Button icon="check" className="flex-1" onClick={good}>Looks right</Button>}
           </div>
         </div>
