@@ -8,6 +8,7 @@ import { db, deleteDoc, deletePages, pagesOf, reorderPages, updateDoc } from '..
 import { getDraft, openPage } from '../draft'
 import { Mark, SelectHeader, useSelection } from '../select'
 import { keyWorks } from '../prefs'
+import AiBanner from '../components/AiBanner'
 import ExportSheet from '../components/ExportSheet'
 import { AiTag, BlobImage, Button, ConfirmSheet, Icon, IconButton, KeyNotice, MenuItem, NameSheet, Notice, OFF, Sheet, TopBar } from '../components/ui'
 
@@ -62,6 +63,7 @@ export default function Document() {
         <IconButton icon="pen" label="Rename" onClick={() => setSheet({ kind: 'rename' })} />
       </TopBar>}
       <main className={`mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3.5 px-5 pt-3 ${aiReady ? 'pb-32' : 'pb-64'}`}>
+        {!sel.on && <AiBanner />}
         <p className="text-sm text-muted">{sel.on ? 'Tap pages to add or remove them.' : 'Hold a page to select it, or hold and drag to change the order.'}</p>
         <DndContext sensors={sensors} collisionDetection={closestCenter}
           onDragStart={() => navigator.vibrate?.(8)}

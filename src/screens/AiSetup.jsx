@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, pagesOf } from '../db'
+import { addPages } from '../ai/job'
 import { PAPERS, getModel, getModels, getPaper, keyWorks, setModel } from '../prefs'
 import { Button, Icon, KeyNotice, OFF, Select, PaperPicker, TopBar } from '../components/ui'
 
@@ -34,8 +35,8 @@ export default function AiSetup() {
   const what = only.length && n === 1 ? `page ${data.pages.indexOf(chosen[0]) + 1}` : `${n} ${n === 1 ? 'page' : 'pages'}`
   const ready = keyWorks()
   const start = () => {
-    const q = new URLSearchParams({ paper, fonts: fonts ? 1 : 0, images: images ? 1 : 0, pages: chosen.map((p) => p.id).join() })
-    go(`/ai/${id}/run?${q}`, { replace: true })
+    addPages(id, chosen.map((p) => ({ id: p.id, n: data.pages.indexOf(p) + 1 })), { paper, model, matchFonts: fonts, keepImages: images })
+    go(`/ai/${id}/run`, { replace: true })
   }
 
   return (

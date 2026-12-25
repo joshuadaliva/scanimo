@@ -1,131 +1,114 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { db, pagesOf, saveAi } from '../db'
+import { Navigate, useNavigate, useParams } from 'react-router-dom'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { cancel, retry, skipFailed, summary, useJob } from '../ai/job'
+import { skipNote } from '../ai/skipped'
+import { db } from '../db'
 import { PAPERS, getModel, getModels, setModel } from '../prefs'
-import { readPage } from '../ai/gemini'
-import { buildPage } from '../ai/build'
-import { allText } from '../ai/layout'
-import { readPhoto, toBlob } from '../cv'
 import { BlobImage, Button, Icon, Select, Spinner, TopBar } from '../components/ui'
 
-function skipNote(list) {
-  const say = (l, one, more) => l.length && `${l.length > 1 ? 'Pages' : 'Page'} ${l.map((s) => s.n).join(', ')} ${l.length > 1 ? more : one}`
-  return [
-    say(list.filter((s) => s.empty), 'has no text, so it was skipped.', 'have no text, so they were skipped.'),
-    say(list.filter((s) => !s.empty), 'was skipped.', 'were skipped.'),
-  ].filter(Boolean).join(' ')
-}
+const STEPS = ['prep', 'read', 'build']
+const SAY = { wait: 'Waiting', prep: 'Getting the page ready', read: 'Gemini is reading it', build: 'Building the page', done: 'Ready to check', empty: 'No text on this page', skipped: 'Skipped', failed: 'Not finished' }
+const Tick = () => <span className="flex size-6.5 shrink-0 items-center justify-center rounded-full bg-pen text-white"><Icon name="check" size={16} width={3} /></span>
+const Ring = () => <span className="size-6.5 shrink-0 rounded-full border-2 border-edge" />
 
 export default function AiRun() {
   const id = Number(useParams().id)
-  const [q] = useSearchParams()
   const go = useNavigate()
-  const ids = (q.get('pages') || '').split(',').map(Number).filter(Boolean)
-  const paper = PAPERS[q.get('paper')] ? q.get('paper') : 'a4'
-  const [at, setAt] = useState(0)
-  const [step, setStep] = useState(0)
-  const [page, setPage] = useState(null)
-  const [error, setError] = useState(null)
+  const job = useJob()
   const [model, pickModel] = useState(getModel)
-  const [round, setRound] = useState(0) // goes up on "Try again"
-  const done = useRef([])
-  const skipped = useRef([]) // { id, n, empty }
-  const [numbers, setNumbers] = useState({}) // page id -> its number in the scan
-  const steps = ['Getting the page ready', 'Gemini is reading it', `Building the ${PAPERS[paper].name} page`]
+  const leaving = useRef(false) // already on the way to another screen
+  const { items } = job
+  const s = summary(job)
+  const key = items.map((i) => i.id).join()
+  const pages = useLiveQuery(async () => new Map((await db.pages.bulkGet(items.map((i) => i.id))).filter(Boolean).map((p) => [p.id, p])), [key])
 
+  const end = () => { leaving.current = true; cancel() }
   useEffect(() => {
-    const stop = new AbortController()
-    ;(async () => {
-      try {
-        const n = Object.fromEntries((await pagesOf(id)).map((p, i) => [p.id, i + 1]))
-        setNumbers(n)
-        for (let i = 0; i < ids.length; i++) {
-          if (done.current.includes(ids[i]) || skipped.current.some((s) => s.id === ids[i])) continue
-          const p = await db.pages.get(ids[i])
-          if (stop.signal.aborted) return
-          if (!p) continue
-          setAt(i)
-          setPage(p)
-          setStep(0)
-          const jpg = await toBlob(await readPhoto(p.result, 2200), 0.88)
-          if (stop.signal.aborted) return
-          setStep(1)
-          const reply = await readPage(jpg, model, stop.signal)
-          if (stop.signal.aborted) return
-          setStep(2)
-          let ai
-          try {
-            ai = await buildPage(reply, p, { paper, model, matchFonts: q.get('fonts') !== '0', keepImages: q.get('images') !== '0' })
-          } catch (e) {
-            if (e.kind !== 'empty') throw e
-            skipped.current.push({ id: p.id, n: n[p.id], empty: true }) // nothing to read: go on with the next page
-            continue
-          }
-          if (stop.signal.aborted) return
-          await saveAi(p.id, ai, allText(ai.items))
-          done.current.push(p.id)
-        }
-        go(done.current.length ? `/compare/${done.current[0]}` : `/doc/${id}`, { replace: true, state: { note: skipNote(skipped.current) } })
-      } catch (e) {
-        if (stop.signal.aborted) return
-        setError(e)
-      }
-    })()
-    return () => stop.abort(new DOMException('Stopped', 'AbortError'))
-  }, [round])
+    if (!s.finished) return
+    const first = s.done[0]
+    const note = skipNote(items)
+    end()
+    go(first ? `/compare/${first.id}` : `/doc/${id}`, { replace: true, state: { note } })
+  }, [s.finished])
+
+  if (!items.length) return leaving.current ? null : <Navigate to={`/doc/${id}`} replace />
 
   const leave = () => go(`/doc/${id}`, { replace: true })
-  const skip = () => { skipped.current.push({ id: ids[at], n: numbers[ids[at]] }); setError(null); setRound(round + 1) }
-  const left = ids.filter((x) => !done.current.includes(x) && !skipped.current.some((s) => s.id === x))
-  const again = () => { setModel(model); setError(null); setRound(round + 1) }
+  const stop = () => { end(); leave() }
+  const one = items.length === 1 && items[0]
+  const page = one && pages?.get(one.id)
+  const stuck = s.failed.length > 0 && !s.active
+  const error = s.failed[0]?.error
+  const left = [...s.failed, ...s.open].map((i) => i.id)
+  const ready = s.total - s.open.length - s.failed.length
 
   return (
     <div className="flex h-dvh flex-col">
       <TopBar title="Scan with AI" onBack={leave} />
-      <div className="flex min-h-0 flex-1 items-center justify-center p-5">
-        {page && (
-          <div className="relative h-full max-w-full shadow-[0_8px_28px_rgba(18,25,43,0.14)]" style={{ aspectRatio: `${page.w} / ${page.h}` }}>
-            <BlobImage blob={page.result} alt="" className="size-full object-contain" />
-            {!error && step === 1 && <span aria-hidden="true" className="beam absolute -inset-x-3 top-0 h-1 rounded-full bg-pen" />}
+      {one ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-5">
+          {page && (
+            <div className="relative h-full max-w-full shadow-[0_8px_28px_rgba(18,25,43,0.14)]" style={{ aspectRatio: `${page.w} / ${page.h}` }}>
+              <BlobImage blob={page.result} alt="" className="size-full object-contain" />
+              {one.status === 'read' && <span aria-hidden="true" className="beam absolute -inset-x-3 top-0 h-1 rounded-full bg-pen" />}
+            </div>
+          )}
+        </div>
+      ) : (
+        <main className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col gap-3.5 px-5 pt-3">
+          <h2 aria-live="polite" className="text-[22px] font-extrabold tracking-tight">{ready} of {s.total} pages ready</h2>
+          <div role="progressbar" aria-label="Pages ready" aria-valuemin={0} aria-valuemax={s.total} aria-valuenow={ready} className="h-2 shrink-0 overflow-hidden rounded-full bg-line">
+            <div className="h-full rounded-full bg-pen transition-[width] duration-300" style={{ width: `${(ready / s.total) * 100}%` }} />
           </div>
-        )}
-      </div>
-      <div className="safe-bottom shrink-0 rounded-t-[28px] bg-surface px-5 pt-6">
+          <ul className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pb-4">
+            {items.map((i) => (
+              <li key={i.key} className="flex shrink-0 items-center gap-3.5 rounded-2xl border border-line bg-surface px-3.5 py-2.5">
+                <span className="h-13 w-10 shrink-0 overflow-hidden rounded bg-mat ring-1 ring-line"><BlobImage blob={pages?.get(i.id)?.thumb} alt="" className="size-full object-contain" /></span>
+                <span className="flex min-w-0 flex-1 flex-col"><strong className="text-[15px]">Page {i.n}</strong><span className={`text-sm ${i.status === 'failed' ? 'font-semibold text-danger' : 'text-muted'}`}>{SAY[i.status]}</span></span>
+                {i.status === 'done' ? <Tick /> : STEPS.includes(i.status) ? <Spinner size={26} /> : i.status === 'wait' ? <Ring /> : <Icon name="alert" size={26} className={i.status === 'failed' ? 'text-danger' : 'text-muted'} />}
+              </li>
+            ))}
+          </ul>
+        </main>
+      )}
+      <div className="safe-bottom shrink-0 rounded-t-[28px] bg-surface px-5 pt-5">
         <div className="mx-auto flex max-w-xl flex-col gap-4">
-          {error ? (
+          {stuck ? (
             <>
               <div className="flex flex-col gap-1" role="alert">
-                <h2 className="text-[22px] font-extrabold tracking-tight">Page {numbers[ids[at]] || at + 1} was not finished</h2>
+                <h2 className="text-[22px] font-extrabold tracking-tight">{s.failed.length > 1 ? 'Pages' : 'Page'} {s.failed.map((i) => i.n).join(', ')} {s.failed.length > 1 ? 'were' : 'was'} not finished</h2>
                 <p className="text-[15px] leading-normal text-muted">{error.message}</p>
               </div>
               {error.kind === 'key' && !/not allowed/.test(error.message)
-                ? <Button onClick={() => go(`/settings?from=${encodeURIComponent(`/ai/${id}?pages=${left.join()}`)}`)}>Open Settings</Button>
+                ? <Button onClick={() => { end(); go(`/settings?from=${encodeURIComponent(`/ai/${id}?pages=${left.join()}`)}`) }}>Open Settings</Button>
                 : (
                   <>
                     <Select label="Model" value={model} onChange={pickModel}>{getModels().map((m) => <option key={m}>{m}</option>)}</Select>
-                    <Button look="marker" icon="marker" onClick={again}>Try again</Button>
-                    {ids.length > 1 && <Button look="plain" onClick={skip}>Skip this page</Button>}
+                    <Button look="marker" icon="marker" onClick={() => { setModel(model); retry(model) }}>Try again</Button>
+                    {!one && <Button look="plain" onClick={skipFailed}>{s.failed.length > 1 ? 'Skip these pages' : 'Skip this page'}</Button>}
                   </>
                 )}
-              <Button look="plain" onClick={leave}>{done.current.length ? 'Stop here and keep finished pages' : 'Go back'}</Button>
+              <Button look="plain" onClick={stop}>{s.done.length ? 'Stop here and keep finished pages' : 'Go back'}</Button>
             </>
           ) : (
             <>
-              <div className="flex items-baseline justify-between gap-3">
-                <h2 className="text-[22px] font-extrabold tracking-tight">Reading page {numbers[ids[at]] || at + 1}</h2>
-                {ids.length > 1 && <span className="text-sm text-muted">{at + 1} of {ids.length}</span>}
+              {one && (
+                <>
+                  <h2 className="text-[22px] font-extrabold tracking-tight">Reading page {one.n}</h2>
+                  <ol aria-live="polite" className="flex flex-col gap-3">
+                    {['Getting the page ready', 'Gemini is reading it', `Building the ${PAPERS[one.opts.paper].name} page`].map((text, i) => {
+                      const step = STEPS.indexOf(one.status)
+                      return <li key={text} className={`flex items-center gap-3 text-[15px] ${i === step ? 'font-bold' : i > step ? 'text-muted' : ''}`}>{i < step ? <Tick /> : i === step ? <Spinner size={26} /> : <Ring />}{text}</li>
+                    })}
+                  </ol>
+                </>
+              )}
+              <p className="text-sm text-muted">You can use other screens while this runs. Closing the app stops it.</p>
+              <div className="flex gap-2.5">
+                <Button look="plain" className="flex-1" onClick={stop}>Cancel</Button>
+                <Button className="flex-1" onClick={leave}>Keep using app</Button>
               </div>
-              <ol aria-live="polite" className="flex flex-col gap-3">
-                {steps.map((s, i) => (
-                  <li key={s} className={`flex items-center gap-3 text-[15px] ${i === step ? 'font-bold' : i > step ? 'text-muted' : ''}`}>
-                    {i < step ? <span className="flex size-6.5 items-center justify-center rounded-full bg-pen text-white"><Icon name="check" size={16} width={3} /></span>
-                      : i === step ? <Spinner size={26} /> : <span className="size-6.5 rounded-full border-2 border-edge" />}
-                    {s}
-                  </li>
-                ))}
-              </ol>
-              <p className="text-sm text-muted">Full pages can take a minute. Keep the app open.</p>
-              <Button look="plain" onClick={leave}>Cancel</Button>
             </>
           )}
         </div>
