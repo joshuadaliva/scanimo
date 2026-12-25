@@ -13,7 +13,13 @@ export const DEFAULT_MODEL = 'gemini-3.6-flash'
 const STARTER = ['gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']
 
 export const getKey = () => get('gemini-key', '')
-export const setKey = (v) => set('gemini-key', v.trim())
+export const setKey = (v) => {
+  if (v.trim() !== getKey()) setKeyWorks(false) // a new key has to pass its own test
+  set('gemini-key', v.trim())
+}
+// True once Google accepted the saved key. AI scan stays off until then.
+export const keyWorks = () => !!getKey() && get('gemini-key-works', '') === 'yes'
+export const setKeyWorks = (ok) => set('gemini-key-works', ok ? 'yes' : '')
 export const getModel = () => get('gemini-model', DEFAULT_MODEL)
 export const setModel = (v) => set('gemini-model', v)
 export const getPaper = () => (PAPERS[get('paper', 'a4')] ? get('paper', 'a4') : 'a4')

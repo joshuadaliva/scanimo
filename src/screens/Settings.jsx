@@ -5,8 +5,8 @@ import { listModels } from '../ai/gemini'
 import { makeBackup, restoreBackup } from '../backup'
 import { db } from '../db'
 import { canShare, saveFiles } from '../export'
-import { PAPERS, getKey, getLastBackup, getModel, getModels, getPaper, setKey, setLastBackup, setModel, setModels, setPaper } from '../prefs'
-import { BottomNav, Button, Icon, Select, Spinner } from '../components/ui'
+import { PAPERS, getKey, getLastBackup, getModel, getModels, getPaper, keyWorks, setKey, setKeyWorks, setLastBackup, setModel, setModels, setPaper } from '../prefs'
+import { BottomNav, Button, Icon, OFF, Select, Spinner } from '../components/ui'
 import { getTheme, setTheme } from '../theme'
 
 const Section = ({ title, children }) => (
@@ -26,11 +26,15 @@ export default function Settings() {
   const [models, showModels] = useState(getModels)
   const [paper, pickPaper] = useState(getPaper)
   const [test, setTest] = useState(null) // { busy } | { ok, text }
+  const ready = keyWorks()
 
   async function check() {
+    const tested = key.trim()
     setTest({ busy: true })
     try {
-      const list = await listModels(key.trim())
+      const list = await listModels(tested)
+      if (getKey() !== tested) return // the key was changed while Google was answering
+      setKeyWorks(list.length > 0)
       if (!list.length) throw new Error('The key works, but it has no model that can read pages.')
       setModels(list)
       showModels(getModels())
@@ -38,6 +42,7 @@ export default function Settings() {
         ? { ok: true, text: `Key works. ${list.length} models are ready.` }
         : { ok: false, text: `Key works, but ${model} is not available for it. Pick another model.` })
     } catch (e) {
+      if (getKey() !== tested) return
       setTest({ ok: false, text: e.name === 'TimeoutError' ? 'Google did not answer. Try again.' : e.message })
     }
   }
@@ -63,7 +68,8 @@ export default function Settings() {
               </p>
             </div>
             <Button look="plain" busy={test?.busy} disabled={!key.trim()} onClick={check}>Test key and load models</Button>
-            {test?.text && <p role="status" className={`text-sm font-semibold ${test.ok ? '' : 'text-danger'}`}>{test.text}</p>}
+            {test?.text ? <p role="status" className={`text-sm font-semibold ${test.ok ? '' : 'text-danger'}`}>{test.text}</p>
+              : key.trim() && !test?.busy && <p className="text-sm text-muted">{ready ? 'This key works. Scan with AI is on.' : 'Not tested yet. Scan with AI is off until the key works.'}</p>}
             <Select label="Model" value={model} onChange={(v) => { pickModel(v); setModel(v) }}>
               {models.map((m) => <option key={m}>{m}</option>)}
             </Select>
@@ -71,7 +77,7 @@ export default function Settings() {
               {Object.entries(PAPERS).map(([id, p]) => <option key={id} value={id}>{p.name} ({p.note})</option>)}
             </Select>
           </div>
-          {from && <Button look="marker" icon="marker" disabled={!key.trim()} onClick={() => go(from, { replace: true })}>Back to Scan with AI</Button>}
+          {from && <Button look="marker" icon="marker" className={ready ? '' : OFF} disabled={!ready} onClick={() => go(from, { replace: true })}>{from.startsWith('/doc/') ? 'Back to your scan' : 'Back to Scan with AI'}</Button>}
         </Section>
 
         <Section title="Theme">

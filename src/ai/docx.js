@@ -1,7 +1,7 @@
 // AI pages as a Word file: real paragraphs and tables, placed where they are on the paper.
 import { newCanvas, readPhoto } from '../cv'
 import { makeZip } from '../zip'
-import { FONTS, lineWidths, loadFonts, parse } from './layout'
+import { FONTS, lineWidths, loadFonts, measure, parse, plain } from './layout'
 
 const tw = (pt) => Math.round(pt * 20) // twips
 const emu = (pt) => Math.round(pt * 12700)
@@ -23,6 +23,38 @@ const bottom = (t) => t.base + (rows(t) - 1) * t.lh + t.size * 0.22
 // Word puts the baseline at 80% of a line with an exact height.
 const lineTop = (base, lh) => base - lh * 0.8
 
+// Joins the printed lines of a paragraph, so Word wraps them by itself. A phone often has no Arial and uses
+// a wider font: with fixed line ends, every line would then spill a word or two onto a line of its own.
+// Gives paragraphs: { runs, n = printed lines, wide = room it needs, at size 1 }
+const MARK = /^\s*([-–•*□■√]|\(?\w{1,3}[.)])\s?/
+function paragraphs(t) {
+  const lines = parse(t)
+  const words = plain(t.text).split('\n')
+  const widths = lineWidths(t)
+  // The printed width. A line that got longer by editing does not count.
+  const widest = Math.min(Math.max(...widths), (t.w / t.size) * 1.04)
+  const full = widths.filter((w, i) => w > widest * 0.88 && words[i].length > 30).length
+  const out = []
+  lines.forEach((runs, i) => {
+    const p = out.at(-1)
+    const last = words[i - 1]
+    // The width at which this line's first word would have fit on the line before.
+    const fits = i && widths[i - 1] + measure(` ${words[i].trim().split(' ')[0]}`, t.font, t.bold, t.italic)
+    const joined = i && (t.align === 'left' || t.align === 'justify') && last.trim() && words[i].trim() && !MARK.test(words[i])
+      && ((fits > widest && (/^\s*\p{Ll}/u.test(words[i]) || last.length > 45 || full > 1))
+        // A line that got shorter by editing: the sentence still goes on.
+        || (full > 1 && last.length > 30 && /[\p{L}\p{N},]$/u.test(last) && /^\s*\p{Ll}/u.test(words[i])))
+    if (!joined) return out.push({ runs: [...runs], n: 1, wide: widths[i], room: Infinity })
+    if (!/\p{L}-$/u.test(last)) p.runs.push({ ...p.runs.at(-1), t: ' ' })
+    p.runs.push(...runs)
+    p.n++
+    p.wide = p.tight = widest
+    p.room = Math.min(p.room, Math.max(fits, widest))
+  })
+  // A little extra width, but not so much that the lines would break in other places.
+  return out.map((p) => ({ ...p, wide: p.n > 1 ? Math.min(p.wide * 1.06, p.wide + (p.room - p.wide) * 0.8) : p.wide }))
+}
+
 // Things that sit side by side end up in one group.
 function groups(items, topOf, bottomOf) {
   const out = []
@@ -43,44 +75,51 @@ function columns(list) {
   return cols.length > 1 ? cols : null
 }
 
+// Real columns: an invisible table keeps each side editable. cells: { w, xml }
+const beside = (area, cells) => `<w:tbl><w:tblPr><w:tblW w:w="${tw(area.w)}" w:type="dxa"/><w:tblInd w:w="0" w:type="dxa"/><w:tblLayout w:type="fixed"/>${NOPAD}</w:tblPr><w:tblGrid>${cells.map((c) => `<w:gridCol w:w="${tw(c.w)}"/>`).join('')}</w:tblGrid><w:tr>${cells.map((c) => `<w:tc><w:tcPr><w:tcW w:w="${tw(c.w)}" w:type="dxa"/></w:tcPr>${c.xml}</w:tc>`).join('')}</w:tr></w:tbl>${gap(1)}`
+const edgesOf = (cols, area) => [area.x, ...cols.slice(1).map((c, i) => (cols[i].r + c.x) / 2), area.x + area.w]
+
 // Writes texts from top to bottom in an area. y = where the area's last content ended.
+// area.spare = free paper to the right of it, for lines that turn out wider in another font.
 function flow(items, area, y) {
   let xml = ''
   const end = area.x + area.w
+  const spill = (wide) => -Math.min(area.spare || 0, wide * 0.15)
   for (const list of groups(items, top, bottom)) {
     if (list.length === 1) {
       const t = list[0]
       const at = lineTop(t.base, t.lh)
       const before = Math.max(0, at - y)
-      const lines = parse(t).map((l) => runs(l, t))
-      const wide = Math.max(...lineWidths(t)) * t.size
-      let left = 0
-      let right = 0
-      if (t.align === 'center') {
-        const c = t.x + t.w / 2
-        const half = Math.min(c - area.x, end - c)
-        // Too close to one side to have room: let it start at its place instead.
-        if (half * 2 < wide) left = c - wide / 2 - area.x
-        else { left = c - half - area.x; right = end - c - half }
-      } else if (t.align === 'right') right = Math.max(0, end - (t.x + t.w))
-      else {
-        left = t.x - area.x
-        if (t.align === 'justify') right = Math.max(0, end - (t.x + Math.max(t.w, wide * 1.004)))
-      }
-      xml += para({ before, line: t.lh, left: Math.max(0, left), right: Math.max(0, right), jc: t.align === 'justify' ? 'both' : t.align, inner: lines.join('<w:r><w:br/></w:r>') })
-      y += before + lines.length * t.lh
+      const all = Math.max(...lineWidths(t)) * t.size
+      paragraphs(t).forEach((p, i) => {
+        const wide = p.wide * t.size
+        let left = 0
+        let right = 0
+        if (t.align === 'center') {
+          const c = t.x + t.w / 2
+          const half = Math.min(c - area.x, end - c)
+          // Too close to one side to have room: let it start at its place instead.
+          if (half * 2 < all) { left = c - wide / 2 - area.x; right = spill(wide) } else { left = c - half - area.x; right = end - c - half }
+        } else if (t.align === 'right') right = Math.max(0, end - (t.x + t.w))
+        else {
+          left = t.x - area.x
+          right = p.n > 1 ? Math.max(-(area.spare || 0), end - (t.x + (t.align === 'justify' ? Math.max(p.tight * 1.004, Math.min(t.w / t.size, p.tight + (p.room - p.tight) * 0.3)) * t.size : wide))) : spill(wide)
+        }
+        xml += para({ before: i ? 0 : before, line: t.lh, left: Math.max(0, left), right, jc: t.align === 'justify' ? 'both' : t.align, inner: runs(p.runs, t) })
+        y += p.n * t.lh
+      })
+      y += before
       continue
     }
     const cols = columns(list)
     if (cols && list.some((t) => rows(t) > 2)) {
-      // Real text columns: an invisible table keeps each side editable.
       const y0 = Math.min(...list.map((t) => lineTop(t.base, t.lh)))
       xml += gap(Math.max(1, y0 - y))
       y = Math.max(y + 1, y0)
-      const edges = [area.x, ...cols.slice(1).map((c, i) => (cols[i].r + c.x) / 2), end]
-      const cells = cols.map((c, i) => ({ w: edges[i + 1] - edges[i], xml: flow(c.items, { x: edges[i], w: edges[i + 1] - edges[i] }, y) }))
-      xml += `<w:tbl><w:tblPr><w:tblW w:w="${tw(area.w)}" w:type="dxa"/><w:tblInd w:w="0" w:type="dxa"/><w:tblLayout w:type="fixed"/>${NOPAD}</w:tblPr><w:tblGrid>${cells.map((c) => `<w:gridCol w:w="${tw(c.w)}"/>`).join('')}</w:tblGrid><w:tr>${cells.map((c) => `<w:tc><w:tcPr><w:tcW w:w="${tw(c.w)}" w:type="dxa"/></w:tcPr>${c.xml.xml}</w:tc>`).join('')}</w:tr></w:tbl>${gap(1)}`
-      y = Math.max(...cells.map((c) => c.xml.y)) + 1
+      const edges = edgesOf(cols, area)
+      const cells = cols.map((c, i) => ({ w: edges[i + 1] - edges[i], ...flow(c.items, { x: edges[i], w: edges[i + 1] - edges[i] }, y) }))
+      xml += beside(area, cells)
+      y = Math.max(...cells.map((c) => c.y)) + 1
       continue
     }
     // Short texts side by side: one line each, placed with tabs.
@@ -109,7 +148,7 @@ function flow(items, area, y) {
         } else if (k) inner += '<w:r><w:t xml:space="preserve"> </w:t></w:r>'
         inner += b.xml
       })
-      xml += para({ before, line: lh, tabs, left: Math.max(0, line[0].x - area.x), inner })
+      xml += para({ before, line: lh, tabs, left: Math.max(0, line[0].x - area.x), right: spill(area.w), inner })
       y += before + lh
       i = j
     }
@@ -119,37 +158,103 @@ function flow(items, area, y) {
 
 const NOPAD = '<w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>'
 
+// Texts and colored boxes beside a table become extra columns of it, so they stay in line with its rows.
+// side: { x, y, w, h, texts, fill, stroke }
+function widen(t, sides) {
+  const R = t.ys.length - 1
+  const right = t.xs.at(-1)
+  const own = new Map() // cell id -> what is in it
+  const cols = []
+  for (const s of [...sides].sort((a, b) => a.x - b.x)) {
+    const c = cols.at(-1)
+    if (c && s.x < c.r - 1) { c.list.push(s); c.r = Math.max(c.r, s.x + s.w) } else cols.push({ x: s.x, r: s.x + s.w, list: [s] })
+  }
+  const parts = [] // new columns: { x, r, ids: one for each row }
+  const spacer = (x, r) => r - x > 1 && parts.push({ x, r, ids: t.ys.slice(1).map((_, i) => `gap${parts.length}-${i}`) })
+  const add = (c, n) => {
+    const ids = Array(R).fill(null).map((_, i) => `side${n}-${i}`)
+    for (const s of c.list) {
+      const hit = ids.map((_, i) => i).filter((i) => Math.min(s.y + s.h, t.ys[i + 1]) - Math.max(s.y, t.ys[i]) > 0.5 * Math.min(s.h, t.ys[i + 1] - t.ys[i]))
+      const mid = Math.max(0, t.ys.findIndex((y, i) => s.y + s.h / 2 >= y && s.y + s.h / 2 < t.ys[i + 1]))
+      const from = hit[0] ?? mid
+      const id = ids[from]
+      const old = ids.slice(from, (hit.at(-1) ?? mid) + 1)
+      ids.forEach((x, i) => { if (old.includes(x)) ids[i] = id })
+      const all = [s, ...old.map((x) => own.get(x)).filter((x, i, a) => x && a.indexOf(x) === i)]
+      old.forEach((x) => own.delete(x))
+      own.set(id, { texts: all.flatMap((x) => x.texts), fill: all.find((x) => x.fill)?.fill, stroke: all.some((x) => x.stroke) })
+    }
+    parts.push({ x: c.x, r: c.r, ids })
+  }
+  let at = null
+  cols.forEach((c, n) => {
+    if (c.x < t.xs[0]) {
+      c.r = Math.min(c.r, t.xs[0])
+      if (at !== null) spacer(at, c.x)
+      add(c, n)
+      at = c.r
+    }
+  })
+  if (at !== null) spacer(at, t.xs[0])
+  const before = parts.splice(0)
+  at = right
+  cols.forEach((c, n) => {
+    if (c.x < t.xs[0]) return
+    if (c.x - at > 1) { spacer(at, c.x); parts.at(-1).ids = parts.at(-1).ids.map((x) => `r${x}`) } else c.x = at
+    add(c, n)
+    at = c.r
+  })
+  return {
+    ...t, own,
+    xs: [...before.map((p) => p.x), ...t.xs, ...parts.map((p) => p.r)],
+    owner: t.owner.map((row, r) => [...before.map((p) => p.ids[r]), ...row, ...parts.map((p) => p.ids[r])]),
+  }
+}
+
 function table(t, texts, fills, area, color = '#000000') {
   const R = t.ys.length - 1
   const C = t.xs.length - 1
+  const rule = t.border === 'none' ? 0 : 0.75 // Word adds the line to the height of the row
+  // Is there a line between two cells? Cells beside the table only have one when they were a printed frame.
+  const outside = (id) => id === undefined || /^(r?gap|side)/.test(id)
+  const lined = (a, b, upright) => {
+    if (a === b) return false
+    if (t.own?.get(a)?.stroke || t.own?.get(b)?.stroke) return true
+    if (outside(a) && outside(b)) return false
+    if (outside(a) || outside(b)) return t.border !== 'none' && !(upright && t.border === 'rows')
+    return t.border === 'all' || (!upright && t.border === 'rows')
+  }
   const edge = (n, on) => `<w:${n} w:val="${on ? 'single' : 'nil'}" w:sz="6" w:space="0" w:color="${hex(color)}"/>`
   const out = t.border !== 'none'
-  const inH = t.border === 'all' || t.border === 'rows'
-  const borders = `<w:tblBorders>${edge('top', out)}${edge('left', out && t.border !== 'rows')}${edge('bottom', out)}${edge('right', out && t.border !== 'rows')}${edge('insideH', inH)}${edge('insideV', t.border === 'all')}</w:tblBorders>`
-  let xml = `<w:tbl><w:tblPr><w:tblW w:w="${tw(t.xs[C] - t.xs[0])}" w:type="dxa"/><w:tblInd w:w="${tw(t.xs[0] - area.x)}" w:type="dxa"/>${borders}<w:tblLayout w:type="fixed"/>${NOPAD}</w:tblPr><w:tblGrid>${t.xs.slice(1).map((x, i) => `<w:gridCol w:w="${tw(x - t.xs[i])}"/>`).join('')}</w:tblGrid>`
+  const upright = out && t.border !== 'rows'
+  const frame = t.own ? '' : `<w:tblBorders>${edge('top', out)}${edge('left', upright)}${edge('bottom', out)}${edge('right', upright)}${edge('insideH', t.border === 'all' || t.border === 'rows')}${edge('insideV', t.border === 'all')}</w:tblBorders>`
+  let xml = `<w:tbl><w:tblPr><w:tblW w:w="${tw(t.xs[C] - t.xs[0])}" w:type="dxa"/><w:tblInd w:w="${tw(t.xs[0] - area.x)}" w:type="dxa"/>${frame}<w:tblLayout w:type="fixed"/>${NOPAD}</w:tblPr><w:tblGrid>${t.xs.slice(1).map((x, i) => `<w:gridCol w:w="${tw(x - t.xs[i])}"/>`).join('')}</w:tblGrid>`
   for (let r = 0; r < R; r++) {
-    xml += `<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="${tw(t.ys[r + 1] - t.ys[r])}" w:hRule="atLeast"/></w:trPr>`
+    xml += `<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="${tw(Math.max(1, t.ys[r + 1] - t.ys[r] - rule))}" w:hRule="atLeast"/></w:trPr>`
     for (let c = 0; c < C;) {
       const id = t.owner[r][c]
       let span = 1
       while (c + span < C && t.owner[r][c + span] === id) span++
       const down = r + 1 < R && t.owner[r + 1][c] === id
       const up = r > 0 && t.owner[r - 1][c] === id
+      let first = r
+      while (first > 0 && t.owner[first - 1][c] === id) first--
       let last = r
       while (last + 1 < R && t.owner[last + 1][c] === id) last++
       const w = t.xs[c + span] - t.xs[c]
-      const fill = fills.find((f) => f.at === id)?.fill
+      const fill = t.own?.get(id)?.fill || fills.find((f) => f.at === id)?.fill
+      const borders = `<w:tcBorders>${edge('top', lined(id, t.owner[first - 1]?.[c]))}${edge('left', lined(id, t.owner[r][c - 1], true))}${edge('bottom', lined(id, t.owner[last + 1]?.[c]))}${edge('right', lined(id, t.owner[r][c + span], true))}</w:tcBorders>`
       let inner = ''
       if (!up) {
         const mine = texts.filter((x) => x.cellId === id)
-        const height = t.ys[last + 1] - t.ys[r]
+        const height = t.ys[last + 1] - t.ys[r] - rule
         let res = flow(mine, { x: t.xs[c], w }, t.ys[r])
         // Tight rows: start a little higher so the row does not grow and push the page down.
         const over = res.y - t.ys[r] - height + 0.6
         if (over > 0 && mine.length) res = flow(mine.map((x) => ({ ...x, base: x.base - over })), { x: t.xs[c], w }, t.ys[r])
         inner = res.xml
       }
-      xml += `<w:tc><w:tcPr><w:tcW w:w="${tw(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${up ? '<w:vMerge/>' : down ? '<w:vMerge w:val="restart"/>' : ''}${fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${hex(fill)}"/>` : ''}</w:tcPr>${inner || gap(1)}</w:tc>`
+      xml += `<w:tc><w:tcPr><w:tcW w:w="${tw(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${up ? '<w:vMerge/>' : down ? '<w:vMerge w:val="restart"/>' : ''}${borders}${fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${hex(fill)}"/>` : ''}</w:tcPr>${inner || gap(1)}</w:tc>`
       c += span
     }
     xml += '</w:tr>'
@@ -160,7 +265,7 @@ function table(t, texts, fills, area, color = '#000000') {
 let shapeId = 0
 const anchor = (it, uri, graphic, behind) => {
   const id = ++shapeId
-  return `<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${id}" behindDoc="${behind ? 1 : 0}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>${emu(it.x)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>${emu(it.y)}</wp:posOffset></wp:positionV><wp:extent cx="${emu(it.w)}" cy="${emu(it.h)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="${id}" name="${it.name} ${id}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="${uri}">${graphic(id)}</a:graphicData></a:graphic></wp:anchor>`
+  return `<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${251658240 + id * 1024}" behindDoc="${behind ? 1 : 0}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>${emu(it.x)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>${emu(it.y)}</wp:posOffset></wp:positionV><wp:extent cx="${emu(it.w)}" cy="${emu(it.h)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="${id}" name="${it.name} ${id}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="${uri}">${graphic(id)}</a:graphicData></a:graphic></wp:anchor>`
 }
 function shape(it) {
   const isLine = it.type === 'line'
@@ -226,30 +331,118 @@ export async function aiDocx(pages) {
         inside.get(home.id).push({ ...t, cellId: home.owner[r][c] })
       }
 
-      const l = Math.max(8, Math.min(W / 3, ...loose.map((t) => t.x), ...tables.map((t) => t.xs[0])))
       const widest = (t) => (t.align === 'left' || t.align === 'justify' ? t.x + Math.max(...lineWidths(t)) * t.size : t.x + t.w)
-      const r = Math.min(W - 6, Math.max(W * 0.6, ...loose.map(widest), ...tables.map((t) => t.xs.at(-1))) + 6)
-      const area = { x: l, w: r - l }
-      const start = Math.max(1, Math.min(H / 2, ...loose.map((t) => lineTop(t.base, t.lh)), ...tables.map((t) => t.ys[0])) - 1)
-      let y = start + 1
 
-      // From top to bottom: texts between the tables, then each table.
-      let left = loose
-      for (const t of [...tables].sort((a, b) => a.ys[0] - b.ys[0])) {
-        const above = left.filter((x) => (top(x) + bottom(x)) / 2 < t.ys[0])
-        left = left.filter((x) => !above.includes(x))
-        const res = flow(above, area, y)
-        const space = Math.max(1, t.ys[0] - res.y)
-        content += res.xml + gap(space) + table(t, inside.get(t.id), items.filter((i) => i.type === 'box' && i.table === t.id && i.fill), area, items.find((i) => i.type === 'line' && i.table === t.id)?.color) + gap(1)
-        y = Math.max(res.y + space, t.ys[0]) + (t.ys.at(-1) - t.ys[0]) + 1
+      // Colored boxes are kept together with their words. A box that floats on the page would stay behind when the text moves.
+      const placed = new Set() // boxes that are now part of a table
+      const colored = new Map(tables.map((t) => [t.id, items.filter((i) => i.type === 'box' && i.table === t.id && i.fill)]))
+      const over = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+      const area0 = (t) => ({ x: t.xs[0], y: t.ys[0], w: t.xs.at(-1) - t.xs[0], h: t.ys.at(-1) - t.ys[0] })
+      const boxes = items.filter((i) => i.type === 'box' && !i.table)
+      const units = []
+      for (const b of boxes) {
+        const under = tables.find((t) => over(area0(t), b) > 0.2 * b.w * b.h)
+        if (under) {
+          if (!b.fill || b.stroke) continue
+          under.owner.forEach((row, r) => row.forEach((id, c) => {
+            const cx = (under.xs[c] + under.xs[c + 1]) / 2
+            const cy = (under.ys[r] + under.ys[r + 1]) / 2
+            if (cx < b.x || cx > b.x + b.w || cy < b.y || cy > b.y + b.h) return
+            placed.add(b)
+            if (!colored.get(under.id).some((f) => f.at === id)) colored.get(under.id).push({ at: id, fill: b.fill })
+          }))
+          continue
+        }
+        if (boxes.some((o) => o !== b && over(o, b) > 0.15 * Math.min(o.w * o.h, b.w * b.h))) continue
+        const mine = loose.filter((t) => t.x > b.x - 6 && widest(t) < b.x + b.w + 6 && (top(t) + bottom(t)) / 2 > b.y && (top(t) + bottom(t)) / 2 < b.y + b.h && bottom(t) - top(t) < b.h + 8)
+        if (!mine.length) continue
+        mine.forEach((t) => loose.splice(loose.indexOf(t), 1))
+        placed.add(b)
+        units.push({ x: b.x, y: b.y, w: b.w, h: b.h, fill: b.fill, stroke: b.stroke, texts: mine })
       }
-      const rest = flow(left, area, y)
-      content += rest.xml
-      margin = { l, r: W - r, t: start, b: Math.max(4, Math.min(36, H - rest.y - 12)) }
+      const grow = (t) => {
+        const { x, y, w, h } = area0(t)
+        // Up to the next table on each side, if there is one.
+        const near = tables.filter((o) => o !== t && Math.min(y + h, o.ys.at(-1)) - Math.max(y, o.ys[0]) > 2)
+        const from = Math.max(0, ...near.map((o) => o.xs.at(-1)).filter((v) => v < x + 2))
+        const to = Math.min(W, ...near.map((o) => o.xs[0]).filter((v) => v > x + w - 2))
+        const isBeside = (s) => (s.x > x + w - 2 || s.x + s.w < x + 2) && s.x > from - 2 && s.x + s.w < to + 2 && s.y > y - 6 && s.y + s.h < y + h + 6 && s.y + s.h / 2 > y && s.y + s.h / 2 < y + h
+        const sides = units.filter(isBeside)
+        sides.forEach((s) => units.splice(units.indexOf(s), 1))
+        for (const s of [...loose]) {
+          const side = { x: s.x, y: top(s), w: Math.max(s.w, widest(s) - s.x), h: bottom(s) - top(s), texts: [s] }
+          if (!isBeside(side)) continue
+          loose.splice(loose.indexOf(s), 1)
+          side.w = Math.max(side.w, Math.min(side.w * 1.1, Math.min(W, to) - 6 - s.x)) // room for a wider font
+          sides.push(side)
+        }
+        if (!sides.length) return t
+        const wide = widen(t, sides)
+        for (const [id, c] of wide.own) inside.get(t.id).push(...c.texts.map((x) => ({ ...x, cellId: id })))
+        return wide
+      }
+      tables.forEach((t, i) => { tables[i] = grow(t) })
+      units.sort((a, b) => a.y - b.y)
+      while (units.length) {
+        const u = units.shift()
+        const id = `box${tables.length}`
+        inside.set(id, u.texts.map((x) => ({ ...x, cellId: '0,0' })))
+        colored.set(id, u.fill ? [{ at: '0,0', fill: u.fill }] : [])
+        tables.push(grow({ id, xs: [u.x, u.x + u.w], ys: [u.y, u.y + u.h], border: u.stroke ? 'outside' : 'none', owner: [['0,0']] }))
+      }
+
+      const l = Math.max(8, Math.min(W / 3, ...loose.map((t) => t.x), ...tables.map((t) => t.xs[0])))
+      const r = Math.min(W - 6, Math.max(W * 0.6, ...loose.map(widest), ...tables.map((t) => t.xs.at(-1))) + 6)
+      const area = { x: l, w: r - l, spare: Math.max(0, W - r - 6) }
+      const start = Math.max(1, Math.min(H / 2, ...loose.map((t) => lineTop(t.base, t.lh)), ...tables.map((t) => t.ys[0])) - 1)
+      const high = (t) => t.ys.at(-1) - t.ys[0]
+      const draw = (t, area) => table(t, inside.get(t.id), colored.get(t.id), area, items.find((i) => i.type === 'line' && i.table === t.id)?.color) + gap(1)
+
+      // From top to bottom: texts between the tables, then each table. Tables side by side become columns.
+      const place = (list, texts, area, y) => {
+        let xml = ''
+        let left = texts
+        const sets = []
+        for (const t of [...list].sort((a, b) => a.ys[0] - b.ys[0])) {
+          const s = sets.at(-1)
+          const joins = s && s.bottom - t.ys[0] > 0.3 * Math.min(high(t), s.bottom - s.top)
+          if (joins) { s.list.push(t); s.bottom = Math.max(s.bottom, t.ys.at(-1)) } else sets.push({ list: [t], top: t.ys[0], bottom: t.ys.at(-1) })
+        }
+        for (const s of sets) {
+          const above = left.filter((x) => (top(x) + bottom(x)) / 2 < s.top)
+          left = left.filter((x) => !above.includes(x))
+          const res = flow(above, area, y)
+          const space = Math.max(1, s.top - res.y)
+          xml += res.xml + gap(space)
+          y = res.y + space
+          const cols = columns(s.list.map((t) => ({ ...area0(t), table: t })))
+          if (!cols) {
+            for (const t of s.list) {
+              xml += draw(t, area)
+              y = Math.max(y, t.ys[0]) + high(t) + (t.border === 'none' ? 1 : 1.75) // the last line adds its own height
+            }
+            continue
+          }
+          const edges = edgesOf(cols, area)
+          const cells = cols.map((c, i) => {
+            const cell = { x: edges[i], w: edges[i + 1] - edges[i] }
+            const mine = left.filter((x) => x.x + x.w / 2 >= cell.x && x.x + x.w / 2 < cell.x + cell.w && (top(x) + bottom(x)) / 2 < s.bottom)
+            left = left.filter((x) => !mine.includes(x))
+            return { w: cell.w, ...place(c.items.map((t) => t.table), mine, cell, y) }
+          })
+          xml += beside(area, cells)
+          y = Math.max(...cells.map((c) => c.y)) + 1
+        }
+        const rest = flow(left, area, y)
+        return { xml: xml + rest.xml, y: rest.y }
+      }
+      const rest = place(tables, loose, area, start + 1)
+      content = rest.xml
+      margin = { l, r: W - r, t: start, b: Math.max(4, Math.min(36, H - rest.y - 40)) } // room at the end, so a line more does not start a new page
 
       for (const it of items) {
         if (it.type === 'image') floats += picture(it, it.kind === 'photo' ? addMedia(it.blob, 'jpg') : addMedia(await seeThrough(it.blob), 'png'), true)
-        else if ((it.type === 'line' || it.type === 'box') && !(it.table && tables.length)) floats += shape(it)
+        else if ((it.type === 'line' || it.type === 'box') && !(it.table && tables.length) && !placed.has(it)) floats += shape(it)
       }
     }
     const m = Object.fromEntries(Object.entries(margin).map(([k, v]) => [k, tw(v)]))

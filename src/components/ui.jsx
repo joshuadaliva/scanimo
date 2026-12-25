@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { getKey } from '../prefs'
 
 const PATHS = {
   search: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0M20 20l-3.5-3.5',
@@ -31,6 +32,7 @@ const PATHS = {
   move: 'M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3',
   select: 'M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M8 12.500l3 3 5-6',
   up: 'M12 20V9M8 12.500L12 9l4 3.500M5 4h14',
+  alert: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7.5V13M12 16.4h.01',
   lock: 'M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2M8 11V8a4 4 0 0 1 8 0v3',
   alignleft: 'M4 6h16M4 12h10M4 18h13',
   aligncenter: 'M4 6h16M7 12h10M6 18h12',
@@ -173,6 +175,19 @@ export function Notice({ children, onClose }) {
   )
 }
 
+// Says why AI scan is off. `from` is the screen that Settings goes back to.
+export function KeyNotice({ from }) {
+  return (
+    <div role="status" className="rounded-2xl border border-danger/30 bg-danger/8 px-4 pt-3 text-sm leading-snug font-medium text-danger">
+      <p className="flex gap-2.5"><Icon name="alert" size={20} />{getKey() ? 'Scan with AI needs a Gemini key that works. Test your key first.' : 'Scan with AI needs a Gemini key. Add your key first.'}</p>
+      <div className="mt-2.5 flex justify-end border-t border-danger/30">
+        <Link to={`/settings?from=${encodeURIComponent(from)}`} className="flex min-h-11 items-center gap-1.5 font-bold text-accent">Open Settings<Icon name="next" size={16} /></Link>
+      </div>
+    </div>
+  )
+}
+export const OFF = 'bg-mat! text-muted!' // a marker button that cannot be used yet
+
 export function TopBar({ title, onBack, children }) {
   return (
     <header className="safe-top flex shrink-0 items-center gap-1 px-3 pb-2">
@@ -196,8 +211,8 @@ export function BottomNav({ on, folderId }) {
         {item('/', 'file', 'Scans')}
         <div className="flex w-[104px] justify-center">
           <Link to={`/camera${folderId ? `?folder=${folderId}` : ''}`} aria-label="Scan a document"
-            className="-mt-7.5 flex size-19 items-center justify-center rounded-[28px] border-6 border-surface bg-pen text-white">
-            <Icon name="scan" size={32} width={2.2} />
+            className="-mt-6 flex size-16 items-center justify-center rounded-3xl border-6 border-surface bg-pen text-white">
+            <Icon name="scan" size={27} width={2.2} />
           </Link>
         </div>
         {item('/settings', 'gear', 'Settings')}

@@ -9,7 +9,8 @@ import { readPhoto } from '../cv'
 import { openDraft } from '../draft'
 import { Mark, SelectHeader, useSelection } from '../select'
 import { canShare, makeFiles, saveFiles } from '../export'
-import { AiTag, BlobImage, Button, ConfirmSheet, Field, Icon, IconButton, MenuItem, NameSheet, Notice, Sheet, TopBar } from '../components/ui'
+import { keyWorks } from '../prefs'
+import { AiTag, BlobImage, Button, ConfirmSheet, Field, Icon, IconButton, KeyNotice, MenuItem, NameSheet, Notice, OFF, Sheet, TopBar } from '../components/ui'
 
 export default function Document() {
   const id = Number(useParams().id)
@@ -36,6 +37,8 @@ export default function Document() {
   const at = sheet?.pageId ? ids.indexOf(sheet.pageId) : -1
   const page = pages[at]
   const chosen = ids.filter((x) => sel.ids.includes(x))
+  const aiReady = keyWorks()
+  const aiPath = `/ai/${id}${sel.on ? `?pages=${chosen.join()}` : ''}`
 
   const arrange = (from, to) => {
     const next = arrayMove(ids, from, to)
@@ -61,7 +64,7 @@ export default function Document() {
       {sel.on ? <SelectHeader count={chosen.length} all={chosen.length === ids.length} onAll={() => sel.set(chosen.length === ids.length ? [] : ids)} onClose={sel.stop} /> : <TopBar title={doc.name} onBack={() => go(doc.folderId ? `/?folder=${doc.folderId}` : '/')}>
         <IconButton icon="pen" label="Rename" onClick={() => setSheet({ kind: 'rename' })} />
       </TopBar>}
-      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3.5 px-5 pt-3 pb-32">
+      <main className={`mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3.5 px-5 pt-3 ${aiReady ? 'pb-32' : 'pb-64'}`}>
         <p className="text-sm text-muted">{sel.on ? 'Tap pages to add or remove them.' : 'Hold a page to select it, or hold and drag to change the order.'}</p>
         <DndContext sensors={sensors} collisionDetection={closestCenter}
           onDragStart={() => navigator.vibrate?.(8)}
@@ -84,8 +87,9 @@ export default function Document() {
         </DndContext>
       </main>
       <div className="safe-bottom fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface px-5 pt-3.5">
+        {!aiReady && <div className="mx-auto mb-3 max-w-xl"><KeyNotice from={sel.on && chosen.length ? aiPath : `/doc/${id}`} /></div>}
         <div className={`mx-auto flex max-w-xl ${sel.on ? 'gap-2' : 'gap-2.5'}`}>
-          <Button icon="marker" look="marker" className={sel.on ? 'flex-[1.4] gap-1.5 px-2 text-[15px]' : 'flex-[1.4]'} disabled={sel.on ? !chosen.length : !pages.length} onClick={() => go(`/ai/${id}${sel.on ? `?pages=${chosen.join()}` : ''}`)}>Scan with AI</Button>
+          <Button icon="marker" look="marker" className={`${sel.on ? 'flex-[1.4] gap-1.5 px-2 text-[15px]' : 'flex-[1.4]'} ${aiReady ? '' : OFF}`} disabled={!aiReady || (sel.on ? !chosen.length : !pages.length)} onClick={() => go(aiPath)}>Scan with AI</Button>
           <Button icon="share" className={sel.on ? 'flex-1 gap-1.5 px-2 text-[15px]' : 'flex-1'} disabled={sel.on ? !chosen.length : !pages.length} onClick={() => setSheet({ kind: 'export', chosen: sel.on ? chosen : ids })}>Export</Button>
           {sel.on && <IconButton icon="trash" label="Delete selected pages" disabled={!chosen.length} className="h-14 w-12 bg-[#b42318] text-white" onClick={() => setSheet({ kind: 'deleteMany' })} />}
         </div>
@@ -99,7 +103,9 @@ export default function Document() {
         <Sheet title={`Page ${at + 1}`} onClose={close}>
           <div>
             {!sel.on && <MenuItem icon="select" onClick={() => { close(); sel.toggle(page.id) }}>Select</MenuItem>}
-            {page.ai && <MenuItem icon="marker" onClick={() => go(`/compare/${page.id}`)}>Open AI page</MenuItem>}
+            {page.ai
+              ? <MenuItem icon="marker" onClick={() => go(`/compare/${page.id}`)}>Open AI page</MenuItem>
+              : <MenuItem icon="marker" disabled={!aiReady} onClick={() => go(`/ai/${id}?pages=${page.id}`)}>Scan this page with AI</MenuItem>}
             <MenuItem icon="crop" onClick={() => { close(); edit(page, at + 1) }}>Edit corners, filter or rotation</MenuItem>
             <MenuItem icon="camera" onClick={() => go(`/camera?doc=${id}&page=${page.id}`)}>{page.ai ? 'Retake (removes the AI page)' : 'Retake'}</MenuItem>
             <MenuItem icon="prev" disabled={at === 0} onClick={() => { arrange(at, at - 1); close() }}>Move earlier</MenuItem>

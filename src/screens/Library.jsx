@@ -49,21 +49,21 @@ export default function Library() {
   )
   const actions = (
     <div className="flex w-full max-w-sm flex-col gap-2.5">
-      <Button icon="scan" onClick={() => go(`/camera${folder ? `?folder=${folder.id}` : ''}`)}>Scan a document</Button>
-      <Button icon="image" look="plain" busy={upload.busy} onClick={() => fileRef.current.click()}>Upload a photo</Button>
+      <Button icon="scan" className="h-12! text-[15px]!" onClick={() => go(`/camera${folder ? `?folder=${folder.id}` : ''}`)}>Scan a document</Button>
+      <Button icon="image" look="plain" className="h-12! text-[15px]!" busy={upload.busy} onClick={() => fileRef.current.click()}>Upload a photo</Button>
     </div>
   )
 
   if (!docs.length && !folders.length) {
     return (
       <>
-        <main className="flex min-h-dvh flex-col px-5 pt-6 pb-32">
-          <h1 className="mx-auto w-full max-w-3xl text-3xl font-extrabold tracking-tight">My scans</h1>
-          <div className="flex flex-1 flex-col items-center justify-center gap-7">
+        <main className="flex min-h-dvh flex-col px-5 pt-6 pb-28">
+          <h1 className="mx-auto w-full max-w-3xl text-[26px] leading-8 font-extrabold tracking-tight">My scans</h1>
+          <div className="flex flex-1 flex-col items-center justify-center gap-5">
             <EmptyArt />
-            <div className="flex flex-col gap-2 text-center">
-              <h2 className="text-2xl font-extrabold tracking-tight">No scans yet</h2>
-              <p className="max-w-[19rem] text-base leading-normal text-balance text-muted">Point your camera at a paper and the app finds the edges for you.</p>
+            <div className="flex flex-col gap-1 text-center">
+              <h2 className="text-xl font-extrabold tracking-tight">No scans yet</h2>
+              <p className="max-w-[19rem] text-[15px] leading-normal text-balance text-muted">Point your camera at a paper and the app finds the edges for you.</p>
             </div>
             {actions}
           </div>
@@ -200,7 +200,7 @@ export default function Library() {
 
 function EmptyArt() {
   return (
-    <svg aria-hidden="true" width="190" height="238" viewBox="0 0 240 300">
+    <svg aria-hidden="true" className="h-[min(150px,21dvh)] w-auto" viewBox="0 0 240 300">
       <path className="stroke-accent" fill="none" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round"
         d="M10 44V18a8 8 0 0 1 8-8h26M196 10h26a8 8 0 0 1 8 8v26M230 256v26a8 8 0 0 1-8 8h-26M44 290H18a8 8 0 0 1-8-8v-26" />
       <g transform="rotate(-4 120 150)">

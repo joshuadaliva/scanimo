@@ -1,5 +1,5 @@
 // Talks to Google Gemini straight from the phone, with the user's own key.
-import { getKey } from '../prefs'
+import { getKey, setKeyWorks } from '../prefs'
 
 const API = 'https://generativelanguage.googleapis.com/v1beta'
 
@@ -35,7 +35,12 @@ async function ask(path, { body, signal, key = getKey() } = {}) {
     throw new AiError('No connection to Gemini. Check your internet.', 'network')
   }
   const data = await res.json().catch(() => null)
-  if (!res.ok) throw Object.assign(explain(res.status, data), { status: res.status, said: data?.error?.message || '' })
+  if (!res.ok) {
+    const e = explain(res.status, data)
+    // The key itself was refused, not just this model: it has to be tested again.
+    if (e.kind === 'key' && !/not allowed/.test(e.message) && key === getKey()) setKeyWorks(false)
+    throw Object.assign(e, { status: res.status, said: data?.error?.message || '' })
+  }
   return data
 }
 

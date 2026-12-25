@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, pagesOf } from '../db'
-import { PAPERS, getKey, getModel, getModels, getPaper, setModel } from '../prefs'
-import { Button, Icon, Select, PaperPicker, TopBar } from '../components/ui'
+import { PAPERS, getModel, getModels, getPaper, keyWorks, setModel } from '../prefs'
+import { Button, Icon, KeyNotice, OFF, Select, PaperPicker, TopBar } from '../components/ui'
 
 function Toggle({ title, text, on, onChange }) {
   return (
@@ -32,6 +32,7 @@ export default function AiSetup() {
   const redo = chosen.some((p) => p.ai)
   const n = chosen.length
   const what = only.length && n === 1 ? `page ${data.pages.indexOf(chosen[0]) + 1}` : `${n} ${n === 1 ? 'page' : 'pages'}`
+  const ready = keyWorks()
   const start = () => {
     const q = new URLSearchParams({ paper, fonts: fonts ? 1 : 0, images: images ? 1 : 0, pages: chosen.map((p) => p.id).join() })
     go(`/ai/${id}/run?${q}`, { replace: true })
@@ -60,9 +61,10 @@ export default function AiSetup() {
         {redo && <p className="text-sm leading-normal font-semibold">This replaces the current AI {n === 1 ? 'page' : 'pages'}, including your edits.</p>}
       </main>
       <div className="safe-bottom sticky bottom-0 bg-ground px-5 pt-3">
-        {getKey()
-          ? <Button look="marker" icon="marker" className="mx-auto w-full max-w-xl" onClick={start}>{`${redo ? 'Redo' : 'Scan'} ${what} with AI`}</Button>
-          : <Button className="mx-auto w-full max-w-xl" onClick={() => go(`/settings?from=${encodeURIComponent(`/ai/${id}${only.length ? `?pages=${only.join()}` : ''}`)}`)}>Add your Gemini key first</Button>}
+        <div className="mx-auto flex max-w-xl flex-col gap-3">
+          {!ready && <KeyNotice from={`/ai/${id}${only.length ? `?pages=${only.join()}` : ''}`} />}
+          <Button look="marker" icon="marker" className={ready ? '' : OFF} disabled={!ready} onClick={start}>{`${redo ? 'Redo' : 'Scan'} ${what} with AI`}</Button>
+        </div>
       </div>
     </div>
   )
