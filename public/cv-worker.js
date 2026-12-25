@@ -225,10 +225,15 @@ function trueRatio([a, b, c, d], w, h) {
 function findShade({ raw, small, white }) {
   const w = small.cols, h = small.rows, s = small.data, r = raw.data
   const dark = new Uint8Array(w * h) // 1 = dark, 2 = dark, at a hard edge
+  // Print goes from paper to dark within a few pixels, the edge of a shadow takes much longer.
+  const sharp = (i, at, len, step) => {
+    const drop = (r) => Math.abs(s[i - Math.min(r, at) * step] - s[i + Math.min(r, len - 1 - at) * step])
+    const far = drop(6)
+    return far > white * 0.12 && drop(1) > far * 0.35
+  }
   for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
     if (s[i] >= white * 0.7) continue
-    const l = s[i - Math.min(3, x)], q = s[i + Math.min(3, w - 1 - x)], t = s[i - Math.min(3, y) * w], b = s[i + Math.min(3, h - 1 - y) * w]
-    dark[i] = Math.max(Math.abs(l - q) / Math.max(l, q, 1), Math.abs(t - b) / Math.max(t, b, 1)) > 0.24 ? 2 : 1
+    dark[i] = sharp(i, x, w, 1) || sharp(i, y, h, w) ? 2 : 1
   }
   const shade = new Uint8Array(w * h), seen = new Uint8Array(w * h)
   for (let start = 0; start < s.length; start++) {
@@ -498,13 +503,36 @@ const ops = {
     }
     const allGray = keep(new cv.Mat())
     cv.cvtColor(src, allGray, cv.COLOR_RGBA2GRAY)
-    const shade = findShade(paperOf(allGray))
+    const whole = paperOf(allGray)
+    const shade = findShade(whole)
+    // Where the paper is measured closely: a shadow and the soft edge around it, 0..255. Not a dark print next to it.
+    const near = shade.includes(1) && keep(new cv.Mat(whole.small.rows, whole.small.cols, cv.CV_8UC1))
+    if (near) {
+      const n = near.data, s = whole.small.data
+      for (let i = 0; i < n.length; i++) n[i] = shade[i] ? 255 : 0
+      cv.dilate(near, near, keep(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(41, 41))))
+      for (let i = 0; i < n.length; i++) if (!shade[i] && s[i] < whole.white * 0.7) n[i] = 0
+      cv.GaussianBlur(near, near, new cv.Size(9, 9), 0)
+    }
     const flatten = (ch) => {
-      const { small, white } = paperOf(ch)
+      const { raw, small, white } = paperOf(ch)
       // Big solid areas (a dark header, a logo) are not paper: keep them dark. A shadow is paper: make it light.
       const s = small.data
       for (let i = 0; i < s.length; i++) s[i] = Math.max(s[i], white * (shade[i] ? 0.1 : 0.7))
       cv.GaussianBlur(small, small, new cv.Size(31, 31), 0)
+      if (near) {
+        // The smooth estimate is too bright on the fading edge of a shadow, which left a black rim.
+        // Closing only wipes the letters, so this one follows the shadow. A bit lower, to hide the noise of dark paper.
+        const close = keep(new cv.Mat())
+        cv.morphologyEx(raw, close, cv.MORPH_CLOSE, keep(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(13, 13))))
+        cv.medianBlur(close, close, 5)
+        cv.GaussianBlur(close, close, new cv.Size(5, 5), 0)
+        const p = small.data, c = close.data, n = near.data
+        for (let i = 0; i < p.length; i++) if (n[i]) {
+          const deep = 1 - Math.min(1, c[i] / white)
+          p[i] = (p[i] * (255 - n[i]) + Math.max(8, c[i] * (1 - 0.18 * deep)) * n[i]) / 255
+        }
+      }
       const paper = keep(new cv.Mat())
       cv.resize(small, paper, new cv.Size(img.w, img.h), 0, 0, cv.INTER_LINEAR)
       const flat = keep(new cv.Mat())

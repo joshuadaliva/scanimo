@@ -3,6 +3,7 @@ import { applyFilter, newCanvas, readPhoto, toBlob } from '../cv'
 import { PAPERS } from '../prefs'
 import { FONTS, lineWidths, loadFonts, plain } from './layout'
 import { AiError } from './gemini'
+import { cleanInk } from './ink'
 
 const hex = (c, fallback) => {
   const m = /^#?([0-9a-f]{6})$/i.exec((c || '').trim())
@@ -200,9 +201,11 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
     const scan = await readPhoto(page.result)
     const whitePaper = page.filter === 'original' ? await applyFilter(scan, 'magic') : scan
     // Printed words and lines, in pixels of a cut that starts at x, y. They are rebuilt as real text already.
-    const printed = (c, x, y) => [...reply.texts, ...(reply.lines || [])].map((t) => t.box_2d).filter((b) => b?.length === 4).map(([a, b, d, e]) => {
-      const [y0, y1, x0, x1] = [Math.min(a, d) - 5, Math.max(a, d) + 5, Math.min(b, e) - 5, Math.max(b, e) + 5]
-      return { x0: (x0 / 1000) * c.width - x, x1: (x1 / 1000) * c.width - x, y0: (y0 / 1000) * c.height - y, y1: (y1 / 1000) * c.height - y }
+    const printed = (c, x, y) => [...reply.texts, ...(reply.lines || [])].filter((t) => t.box_2d?.length === 4).map((t) => {
+      const [a, b, d, e] = t.box_2d
+      const pad = t.text === undefined ? 5 : 1
+      const [y0, y1, x0, x1] = [Math.min(a, d) - pad, Math.max(a, d) + pad, Math.min(b, e) - pad, Math.max(b, e) + pad].map((v, i) => (v / 1000) * (i < 2 ? c.height : c.width))
+      return { x0: x0 - x, x1: x1 - x, y0: y0 - y, y1: y1 - y, h: t.text === undefined ? 0 : (y1 - y0) / clean(t.text).split('\n').length }
     })
     for (const m of reply.images) {
       const b = m.box_2d
@@ -215,7 +218,7 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
       if (sw < 8 || sh < 8) continue
       const cut = newCanvas(sw, sh)
       cut.getContext('2d').drawImage(m.kind === 'photo' ? scan : whitePaper, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height, sw, sh, 0, 0, cut.width, cut.height)
-      if (['signature', 'stamp', 'handwriting'].includes(m.kind)) cleanInk(cut, printed(scan, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height))
+      if (['signature', 'stamp', 'handwriting'].includes(m.kind)) cleanCut(cut, printed(scan, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height), m.kind, scan)
       pictures.push({ id: id(), type: 'image', kind: m.kind, ...r, blob: await toBlob(cut, 0.92) })
     }
   }
@@ -223,32 +226,9 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
   return { paper, W, H, map, model, checked: false, tables, items: [...under, ...pictures, ...rules, ...texts] }
 }
 
-// Removes printed letters from under a colored signature, so the name does not show twice.
-// Ink with color (blue, red, green) stays. A black signature cannot be told apart from print, so it is left alone.
-function cleanInk(canvas, areas) {
+function cleanCut(canvas, areas, kind, page) {
   const g = canvas.getContext('2d', { willReadFrequently: true })
-  const img = g.getImageData(0, 0, canvas.width, canvas.height)
-  const d = img.data
-  const isColored = (i) => {
-    const hi = Math.max(d[i], d[i + 1], d[i + 2])
-    const lo = Math.min(d[i], d[i + 1], d[i + 2])
-    return (hi - lo) / (256 - lo) > 0.28
-  }
-  let ink = 0
-  let colored = 0
-  for (let i = 0; i < d.length; i += 4) {
-    if (Math.min(d[i], d[i + 1], d[i + 2]) > 150) continue
-    ink++
-    if (isColored(i)) colored++
-  }
-  if (!ink || colored / ink < 0.12) return
-  for (const a of areas) {
-    for (let y = Math.max(0, Math.floor(a.y0)); y < Math.min(canvas.height, a.y1); y++) {
-      for (let x = Math.max(0, Math.floor(a.x0)); x < Math.min(canvas.width, a.x1); x++) {
-        const i = (y * canvas.width + x) * 4
-        if (!isColored(i)) d[i] = d[i + 1] = d[i + 2] = 255
-      }
-    }
-  }
-  g.putImageData(img, 0, 0)
+  const { data, width, height } = g.getImageData(0, 0, canvas.width, canvas.height)
+  const here = areas.filter((a) => a.x1 > 0 && a.y1 > 0 && a.x0 < width && a.y0 < height)
+  if (cleanInk({ data, width, height, pageW: page.width, pageH: page.height }, here, kind) !== 'none') g.putImageData(new ImageData(data, width, height), 0, 0)
 }
