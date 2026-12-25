@@ -3,7 +3,8 @@ import { applyFilter, newCanvas, readPhoto, toBlob } from '../cv'
 import { PAPERS } from '../prefs'
 import { FONTS, lineWidths, loadFonts, plain } from './layout'
 import { AiError } from './gemini'
-import { cleanInk } from './ink'
+import { cleanInk, cleanLogo } from './ink'
+import { clearEdges, fitTables } from './fit'
 
 const hex = (c, fallback) => {
   const m = /^#?([0-9a-f]{6})$/i.exec((c || '').trim())
@@ -51,6 +52,7 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
   const under = [] // colored areas
   const rules = [] // lines and frames
   const cells = []
+  const grids = [] // the same tables, for placing the words
   const tables = [] // kept for Word, which gets a real table
 
   for (const b of reply.boxes || []) {
@@ -76,11 +78,13 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
     tables.push({ id: tid, xs, ys, border: ['all', 'rows', 'outside', 'none'].includes(t.border) ? t.border : 'all', owner })
     const seen = {}
     owner.forEach((row, r) => row.forEach((o, c) => {
-      const b = (seen[o] ||= { x: xs[c], y: ys[r], r: xs[c + 1], b: ys[r + 1] })
+      const b = (seen[o] ||= { x: xs[c], y: ys[r], r: xs[c + 1], b: ys[r + 1], row: r, col: c, rows: 1 })
       b.r = Math.max(b.r, xs[c + 1])
       b.b = Math.max(b.b, ys[r + 1])
+      b.rows = r - b.row + 1
     }))
     cells.push(...Object.values(seen))
+    grids.push({ xs, ys, border: tables.at(-1).border, cells: Object.values(seen) })
 
     const line = (x1, y1, x2, y2) => rules.push({ id: id(), type: 'line', x1, y1, x2, y2, width: 0.75, color: '#000000', style: 'solid', table: tid })
     const R = ys.length - 1
@@ -175,10 +179,14 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
     t.base = box.y + (box.h - inkHeight) / 2 + up
     t.x = box.x
     t.w = box.w
-    const cell = cells.find((c) => box.x + box.w / 2 > c.x && box.x + box.w / 2 < c.r && box.y + box.h / 2 > c.y && box.y + box.h / 2 < c.b)
+    delete t.len
+  }
+  const inTable = fitTables(texts, grids, (t) => Math.max(...lineWidths(t)))
+  for (const t of texts) {
+    const { box } = t
+    const cell = inTable.get(t) || cells.find((c) => box.x + box.w / 2 > c.x && box.x + box.w / 2 < c.r && box.y + box.h / 2 > c.y && box.y + box.h / 2 < c.b)
     if (cell) t.cell = { x: cell.x + 4, w: cell.r - cell.x - 8 }
     delete t.box
-    delete t.len
   }
 
   // The AI's positions shake a little. Put things that were printed in line back in line.
@@ -192,8 +200,10 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
       i = j
     }
   }
-  snap(texts, (t) => t.base, (t, v) => { t.base = v }, 0.25)
-  snap(texts.filter((t) => t.align === 'left' || t.align === 'justify'), (t) => t.x, (t, v) => { t.x = v }, 0.3)
+  const loose = texts.filter((t) => !inTable.has(t)) // words in tables are in line already
+  snap(loose, (t) => t.base, (t, v) => { t.base = v }, 0.25)
+  snap(loose.filter((t) => t.align === 'left' || t.align === 'justify'), (t) => t.x, (t, v) => { t.x = v }, 0.3)
+  clearEdges(texts, grids, inTable)
 
   // Logos, signatures and photos are cut from the scan itself.
   const pictures = []
@@ -207,6 +217,21 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
       const [y0, y1, x0, x1] = [Math.min(a, d) - pad, Math.max(a, d) + pad, Math.min(b, e) - pad, Math.max(b, e) + pad].map((v, i) => (v / 1000) * (i < 2 ? c.height : c.width))
       return { x0: x0 - x, x1: x1 - x, y0: y0 - y, y1: y1 - y, h: t.text === undefined ? 0 : (y1 - y0) / clean(t.text).split('\n').length }
     })
+    // Words next to a logo are typed again, so they must not show in its picture too. Words that are part of the logo stay.
+    const trimCut = (c, x, y, b, page) => {
+      const [y0, y1, x0, x1] = [Math.min(b[0], b[2]), Math.max(b[0], b[2]), Math.min(b[1], b[3]), Math.max(b[1], b[3])]
+      const beside = reply.texts.filter(({ box_2d: a }) => {
+        if (a?.length !== 4) return false
+        const h = Math.abs(a[2] - a[0]), w = Math.abs(a[3] - a[1])
+        const both = Math.max(0, Math.min(y1, Math.max(a[0], a[2])) - Math.max(y0, Math.min(a[0], a[2]))) * Math.max(0, Math.min(x1, Math.max(a[1], a[3])) - Math.max(x0, Math.min(a[1], a[3])))
+        return both < 0.6 * h * w
+      }).map((t) => ({ y0: ((Math.min(t.box_2d[0], t.box_2d[2]) - 3) / 1000) * page.height - y, y1: ((Math.max(t.box_2d[0], t.box_2d[2]) + 3) / 1000) * page.height - y, x0: ((Math.min(t.box_2d[1], t.box_2d[3]) - 4) / 1000) * page.width - x, x1: ((Math.max(t.box_2d[1], t.box_2d[3]) + 4) / 1000) * page.width - x }))
+        .filter((a) => a.x1 > 0 && a.y1 > 0 && a.x0 < c.width && a.y0 < c.height)
+      if (!beside.length) return
+      const g = c.getContext('2d', { willReadFrequently: true })
+      const img = g.getImageData(0, 0, c.width, c.height)
+      if (cleanLogo(img, beside)) g.putImageData(img, 0, 0)
+    }
     for (const m of reply.images) {
       const b = m.box_2d
       if (!Array.isArray(b) || b.length < 4) continue
@@ -219,6 +244,7 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
       const cut = newCanvas(sw, sh)
       cut.getContext('2d').drawImage(m.kind === 'photo' ? scan : whitePaper, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height, sw, sh, 0, 0, cut.width, cut.height)
       if (['signature', 'stamp', 'handwriting'].includes(m.kind)) cleanCut(cut, printed(scan, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height), m.kind, scan)
+      if (['logo', 'drawing'].includes(m.kind)) trimCut(cut, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height, b, scan)
       pictures.push({ id: id(), type: 'image', kind: m.kind, ...r, blob: await toBlob(cut, 0.92) })
     }
   }

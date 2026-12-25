@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { cleanInk } from '../../src/ai/ink'
+import { cleanInk, cleanLogo } from '../../src/ai/ink'
 
 const W = 400, H = 200
 const sheet = () => ({ data: new Uint8ClampedArray(W * H * 4).fill(255), width: W, height: H, pageW: 1000, pageH: 1400 })
@@ -67,4 +67,24 @@ test('nothing printed nearby, or an empty cut', () => {
   const img = sheet(); line(img, 60, 80, 300, 40)
   expect(cleanInk(img, [])).toBe('none')
   expect(cleanInk(sheet(), [NAME])).toBe('none')
+})
+
+const AREA = { x0: 200, y0: 60, x1: 390, y1: 90 }
+test('logo: letters beside it go, the logo stays', () => {
+  const img = sheet(); box(img, 20, 30, 150, 170, [30, 60, 160]); for (let x = 210; x < 380; x += 20) box(img, x, 64, x + 6, 86)
+  expect(cleanLogo(img, [AREA])).toBe(true)
+  expect(count(img, 200, 0, W, H)).toBe(0)
+  expect(img.data[(100 * W + 80) * 4 + 2]).toBe(160)
+})
+test('logo: a logo that reaches into the words keeps its shape', () => {
+  const img = sheet(); box(img, 20, 30, 230, 170); box(img, 300, 64, 306, 86)
+  cleanLogo(img, [AREA])
+  expect(count(img, 20, 30, 230, 170)).toBe(210 * 140)
+  expect(count(img, 290, 0, W, H)).toBe(0)
+})
+test('logo: nothing in the words area, nothing is changed', () => {
+  const img = sheet(); box(img, 20, 30, 150, 170)
+  const before = img.data.slice()
+  expect(cleanLogo(img, [AREA])).toBe(false)
+  expect(img.data).toEqual(before)
 })
