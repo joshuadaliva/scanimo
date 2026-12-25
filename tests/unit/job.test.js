@@ -1,0 +1,135 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+
+// Everything around the queue is replaced, so only the queue itself is tested.
+const pages = new Map()
+const saved = []
+const calls = [] // { id, model, signal, ok, no }
+vi.mock('../../src/db', () => ({ db: { pages: { get: async (id) => pages.get(id) } }, saveAi: async (id) => { saved.push(id) } }))
+vi.mock('../../src/cv', () => ({ readPhoto: async (b) => b, toBlob: async (b) => b }))
+vi.mock('../../src/ai/layout', () => ({ allText: () => '' }))
+vi.mock('../../src/ai/build', () => ({ buildPage: async (reply) => { if (reply === 'empty') throw Object.assign(new Error('No text'), { kind: 'empty' }); return { items: [] } } }))
+vi.mock('../../src/ai/gemini', () => ({
+  readPage: (jpg, model, signal) => new Promise((ok, no) => {
+    calls.push({ id: jpg.id, model, ok, no })
+    signal.addEventListener('abort', () => no(signal.reason))
+  }),
+}))
+const job = await import('../../src/ai/job')
+const { skipNote } = await import('../../src/ai/skipped')
+
+const opts = { paper: 'a4', model: 'm1' }
+const tick = async () => { for (let i = 0; i < 30; i++) await Promise.resolve() }
+const statuses = () => job.getJob().items.map((i) => i.status)
+const error = (kind) => Object.assign(new Error(kind), { kind })
+const start = async (...ids) => { job.addPages(1, ids.map((id) => ({ id, n: id })), opts); await tick() }
+const answer = async (id, reply = {}) => { calls.findLast((c) => c.id === id).ok(reply); await tick() }
+const refuse = async (id, kind) => { calls.findLast((c) => c.id === id).no(error(kind)); await tick() }
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  job.cancel(); pages.clear(); saved.length = 0; calls.length = 0
+  for (let id = 1; id <= 6; id++) pages.set(id, { id, w: 10, h: 10, corners: [], rotation: 0, result: { id, size: 5 } })
+})
+afterEach(async () => { job.cancel(); await tick(); vi.useRealTimers() })
+
+test('two pages at once, never three, and the next one starts when one is done', async () => {
+  await start(1, 2, 3, 4)
+  expect(statuses()).toEqual(['read', 'read', 'wait', 'wait'])
+  await answer(2)
+  expect(statuses()).toEqual(['read', 'done', 'read', 'wait'])
+  await answer(1); await answer(3); await answer(4)
+  expect(saved).toEqual([2, 1, 3, 4])
+  expect(job.summary(job.getJob())).toMatchObject({ finished: true, active: false })
+})
+test('a page without text is skipped and the rest goes on', async () => {
+  await start(1, 2)
+  await answer(1, 'empty'); await answer(2)
+  expect(statuses()).toEqual(['empty', 'done'])
+  expect(skipNote(job.getJob().items)).toBe('Page 1 has no text, so it was skipped.')
+})
+test('one page fails: the others still finish, then it can be tried again with another model', async () => {
+  await start(1, 2, 3)
+  await refuse(1, 'busy'); await answer(2); await answer(3)
+  expect(statuses()).toEqual(['failed', 'done', 'done'])
+  expect(job.summary(job.getJob()).finished).toBe(false)
+  job.retry('m2'); await tick()
+  expect(calls.at(-1)).toMatchObject({ id: 1, model: 'm2' })
+  await answer(1)
+  expect(job.summary(job.getJob()).finished).toBe(true)
+  expect(saved).toEqual([2, 3, 1])
+})
+test('a failed page can be skipped', async () => {
+  await start(1, 2)
+  await refuse(1, 'model'); await answer(2)
+  job.skipFailed()
+  expect(statuses()).toEqual(['skipped', 'done'])
+  expect(job.summary(job.getJob()).finished).toBe(true)
+})
+for (const kind of ['key', 'network']) {
+  test(`${kind} problem: no more pages are sent`, async () => {
+    await start(1, 2, 3, 4)
+    await refuse(1, kind); await answer(2)
+    expect(statuses()).toEqual(['failed', 'done', 'wait', 'wait'])
+    expect(calls).toHaveLength(2)
+    job.retry('m1'); await tick()
+    expect(statuses()).toEqual(['read', 'done', 'read', 'wait'])
+  })
+}
+test('limit with two at once: rests, then goes on one by one', async () => {
+  await start(1, 2, 3)
+  await refuse(1, 'limit'); await refuse(2, 'limit')
+  expect(statuses()).toEqual(['wait', 'wait', 'wait'])
+  expect(calls).toHaveLength(2)
+  await vi.advanceTimersByTimeAsync(8100)
+  expect(statuses()).toEqual(['read', 'wait', 'wait'])
+  await answer(1); expect(statuses()).toEqual(['done', 'read', 'wait'])
+  await answer(2); await answer(3)
+  expect(saved).toEqual([1, 2, 3])
+})
+test('limit again when alone: stops and says so', async () => {
+  await start(1, 2)
+  await refuse(1, 'limit'); await refuse(2, 'limit')
+  await vi.advanceTimersByTimeAsync(8100)
+  await refuse(1, 'limit')
+  expect(statuses()).toEqual(['failed', 'wait'])
+  expect(job.summary(job.getJob()).active).toBe(false)
+})
+test('cancel stops everything and saves nothing more', async () => {
+  await start(1, 2, 3)
+  await answer(1)
+  const open = calls.at(-1)
+  job.cancel(); open.ok({}); await tick()
+  expect(job.getJob().items).toEqual([])
+  expect(saved).toEqual([1])
+  expect(calls).toHaveLength(3)
+})
+test('a page deleted while it is read is dropped quietly', async () => {
+  await start(1, 2)
+  pages.delete(1); await answer(1); await answer(2)
+  expect(job.getJob().items.map((i) => i.id)).toEqual([2])
+  expect(saved).toEqual([2])
+})
+test('a page that was cropped while it is read is read again', async () => {
+  await start(1)
+  pages.set(1, { ...pages.get(1), w: 99 })
+  await answer(1)
+  expect(saved).toEqual([])
+  expect(calls).toHaveLength(2)
+  await answer(1)
+  expect(saved).toEqual([1])
+})
+test('more pages can be added while it runs, the same page is not sent twice', async () => {
+  await start(1, 2)
+  await start(2, 3)
+  expect(job.getJob().items.map((i) => i.id)).toEqual([1, 2, 3])
+  expect(calls).toHaveLength(2)
+})
+test('a new scan after a finished one starts with a clean list', async () => {
+  await start(1); await answer(1)
+  await start(2)
+  expect(job.getJob().items.map((i) => i.id)).toEqual([2])
+})
+test('note for several skipped pages', () => {
+  expect(skipNote([{ n: 1, status: 'empty' }, { n: 3, status: 'empty' }, { n: 4, status: 'skipped' }, { n: 5, status: 'done' }])).toBe('Pages 1, 3 have no text, so they were skipped. Page 4 was skipped.')
+  expect(skipNote([])).toBe('')
+})

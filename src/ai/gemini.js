@@ -243,6 +243,17 @@ const pause = (ms, signal) =>
     signal?.addEventListener('abort', () => { clearTimeout(t); no(signal.reason) }, { once: true })
   })
 
+// Copying a page needs little thinking, and thinking takes time. The Flash and Pro models think more than that by themselves.
+// The Lite models already think as little as they can, so asking them for "low" would only make them slower.
+export function thinking(model) {
+  if (/lite/.test(model)) return null
+  const v = /gemini-(\d+)(?:\.(\d+))?/.exec(model)
+  if (v && Number(v[1]) < 3) return v[1] === '2' && v[2] === '5' ? { thinkingBudget: 512 } : null
+  return { thinkingLevel: 'low' }
+}
+// What each model accepted, so the next page does not have to find out again.
+const accepted = new Map()
+
 export async function readPage(jpg, model, signal) {
   const contents = [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: await toBase64(jpg) } }, { text: PROMPT }] }]
   // Newest way to ask for JSON first, then the older one for older models.
@@ -250,21 +261,26 @@ export async function readPage(jpg, model, signal) {
     { responseFormat: { text: { mimeType: 'application/json', schema: SCHEMA } } },
     { responseMimeType: 'application/json', responseJsonSchema: SCHEMA },
   ]
-  let way = 0
+  let { way, think } = accepted.get(model) || { way: 0, think: thinking(model) }
   let waits = [2500, 6000]
   for (;;) {
     let data
     try {
       data = await ask(`models/${encodeURIComponent(model)}:generateContent`, {
-        body: { contents, generationConfig: ways[way] },
+        body: { contents, generationConfig: { ...ways[way], ...(think && { thinkingConfig: think }) } },
         signal: AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(180000)]) : signal,
       })
     } catch (e) {
-      if (e.status === 400 && e.kind === 'other' && way + 1 < ways.length) { way++; continue }
+      if (e.status === 400 && e.kind === 'other') {
+        if (think && /think/i.test(e.said)) { think = null; continue }
+        if (way + 1 < ways.length) { way++; continue }
+        if (think) { think = null; way = 0; continue }
+      }
       if (e.kind === 'busy' && waits.length) { await pause(waits.shift(), signal); continue }
       if (e.name === 'TimeoutError') throw new AiError('Gemini took too long. Try again, or try another model.', 'busy')
       throw e
     }
+    accepted.set(model, { way, think })
     const c = data?.candidates?.[0]
     const text = (c?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('')
     if (c?.finishReason === 'MAX_TOKENS') throw new AiError('This page has too much text for this model. Try another model.', 'model')

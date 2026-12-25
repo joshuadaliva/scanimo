@@ -42,8 +42,10 @@ export async function savePage({ docId, pageId, folderId, ...page }) {
 // Keeps the AI page next to the scan it was made from.
 export const saveAi = (pageId, ai, aiText) =>
   db.transaction('rw', db.docs, db.pages, async () => {
+    const page = await db.pages.get(pageId)
+    if (!page) return // deleted while the AI was reading it
     await db.pages.update(pageId, { ai, aiText })
-    await touch((await db.pages.get(pageId)).docId)
+    await touch(page.docId)
   })
 export const markChecked = (pageId, ai) =>
   saveAi(pageId, { ...ai, checked: true, items: ai.items.map((t) => (t.unsure ? { ...t, unsure: [] } : t)) }, allText(ai.items))

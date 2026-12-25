@@ -4,6 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, deleteDoc, deleteFolder, pagesOf, updateDoc } from '../db'
 import { usePhotoUpload } from '../upload'
 import { Mark, SelectHeader, useHold, useSelection } from '../select'
+import AiBanner from '../components/AiBanner'
 import { AiTag, BlobImage, BottomNav, Button, ConfirmSheet, Icon, IconButton, MenuItem, NameSheet, Notice, Sheet } from '../components/ui'
 
 const pagesText = (n) => `${n} ${n === 1 ? 'page' : 'pages'}`
@@ -85,6 +86,7 @@ export default function Library() {
           <h1 className="text-3xl font-extrabold tracking-tight">My scans</h1>
           <IconButton icon="image" label="Upload a photo" className="-mr-2" disabled={upload.busy} onClick={() => fileRef.current.click()} />
         </div>
+        {!sel.on && <AiBanner />}
         <label className="flex h-[50px] items-center gap-2.5 rounded-[14px] border border-line bg-surface px-3.5 focus-within:border-accent">
           <Icon name="search" size={20} className="text-muted" />
           <input type="search" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Search scans" placeholder="Search names or text inside"
