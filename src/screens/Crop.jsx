@@ -2,14 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { GUESS, WHOLE, detect, validCorners } from '../cv'
 import { pagesOf } from '../db'
-import { clearDraft, getDraft, photoOf, saveDraft, setCorners as keepCorners } from '../draft'
+import { clearDraft, findText, getDraft, photoOf, saveDraft, setCorners as keepCorners } from '../draft'
 import { contain, useZoom } from '../zoom'
-import { Button, Icon, Notice, Spinner, TopBar } from '../components/ui'
+import { Button, Icon, Notice, Sheet, Spinner, TopBar } from '../components/ui'
 import { saveError } from './Filters'
 
 const NAMES = ['Top left', 'Top right', 'Bottom right', 'Bottom left']
 const SIDES = ['Top', 'Right', 'Bottom', 'Left']
 const PAD = 26
+const PATIENCE = 3000 // ms that "Next" waits for the text check. After that the page is saved, and "Scan with AI" checks it.
 const clamp = (n) => Math.min(1, Math.max(0, n))
 
 export default function Crop() {
@@ -41,10 +42,22 @@ function Editor({ draft }) {
   const [drag, setDrag] = useState(null) // { point } while a finger is down
   const [note, setNote] = useState(!draft.found ? 'No paper edges found. Drag the corners to the page.' : draft.blurry ? 'This photo looks blurry. Scan again for clearer text.' : '')
   const [busy, setBusy] = useState(false)
+  const [blank, setBlank] = useState('') // no text on the photo. 'next' = the user already wants to go on
   const { photo } = draft
 
   const zoom = useZoom({ size: contain(photo.width, photo.height, PAD), pad: PAD, grab })
   const size = zoom.w > 0 ? { w: zoom.w, h: zoom.h } : null // the photo on screen, not zoomed
+
+  // Looks for text while the user checks the corners.
+  useEffect(() => {
+    if (draft.editing || draft.textOk) return
+    let off = false
+    findText(draft).then((yes) => {
+      if (yes) draft.textOk ||= 'found'
+      else if (!off) setBlank('ask')
+    })
+    return () => { off = true }
+  }, [])
 
   useEffect(() => {
     if (!size) return
@@ -133,6 +146,10 @@ function Editor({ draft }) {
     keepCorners(draft, corners)
     if (draft.editing) return go('/filters')
     setBusy(true)
+    if (!draft.textOk && await Promise.race([findText(draft), new Promise((ok) => setTimeout(ok, PATIENCE, true))]) === false) {
+      setBusy(false)
+      return setBlank('next')
+    }
     try {
       const docId = await saveDraft(draft)
       const id = draft.pageId || (await pagesOf(docId)).at(-1).id
@@ -142,6 +159,11 @@ function Editor({ draft }) {
       setBusy(false)
       setNote(saveError(e))
     }
+  }
+  const keep = (on) => {
+    draft.textOk = 'kept'
+    setBlank('')
+    if (on) next()
   }
   const retake = () => {
     const q = new URLSearchParams()
@@ -199,6 +221,13 @@ function Editor({ draft }) {
         </div>
       </div>
       <Notice onClose={() => setNote('')}>{note}</Notice>
+      {blank && !drag && !busy && (
+        <Sheet title="No text found" onClose={() => keep(false)}>
+          <p className="text-base leading-normal text-muted">This does not look like a page with words. You can scan again, or keep it as a photo.</p>
+          <Button icon="camera" onClick={retake}>Scan again</Button>
+          <Button look="plain" onClick={() => keep(blank === 'next')}>Keep it</Button>
+        </Sheet>
+      )}
     </div>
   )
 }

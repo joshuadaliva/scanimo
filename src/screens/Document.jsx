@@ -82,7 +82,7 @@ export default function Document() {
           }}>
           <SortableContext items={ids} strategy={rectSortingStrategy}>
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-4 gap-y-2">
-              {pages.map((p, i) => <PageCard key={p.id} page={p} n={i + 1} mark={sel.on ? chosen.includes(p.id) : null} reading={reading.has(p.id) && (queue.find((q) => q.id === p.id && q.status === 'wait') ? 'Waiting for AI' : 'AI is reading it')} onOpen={() => (sel.on ? sel.toggle(p.id) : reading.has(p.id) ? go(run) : p.check === 'blur' ? setSheet({ kind: 'blur', pageId: p.id }) : p.check ? edit(p, i + 1) : go(`/view/${p.id}`))} onMenu={() => setSheet({ kind: 'page', pageId: p.id })} />)}
+              {pages.map((p, i) => <PageCard key={p.id} page={p} n={i + 1} mark={sel.on ? chosen.includes(p.id) : null} reading={reading.has(p.id) && (queue.find((q) => q.id === p.id && q.status === 'wait') ? 'Waiting for AI' : 'AI is reading it')} onOpen={() => (sel.on ? sel.toggle(p.id) : reading.has(p.id) ? go(run) : ['blur', 'text'].includes(p.check) ? setSheet({ kind: p.check, pageId: p.id }) : p.check ? edit(p, i + 1) : go(`/view/${p.id}`))} onMenu={() => setSheet({ kind: 'page', pageId: p.id })} />)}
               <li hidden={sel.on}>
                 <button type="button" onClick={() => go(`/camera?doc=${id}`)}
                   className="flex min-h-38 w-full flex-col items-center justify-center gap-2 rounded-[14px] border-2 border-dashed border-edge text-[15px] font-bold">
@@ -135,6 +135,15 @@ export default function Document() {
           </div>
         </Sheet>
       )}
+      {sheet?.kind === 'text' && page && (
+        <Sheet title={`No text on page ${at + 1}`} onClose={close}>
+          <p className="text-base leading-normal text-muted">This does not look like a page with words. You can scan it again, or keep it as a photo.</p>
+          <div>
+            <MenuItem icon="camera" onClick={() => go(`/camera?doc=${id}&page=${page.id}`)}>{page.ai ? 'Retake (removes the AI page)' : 'Retake'}</MenuItem>
+            <MenuItem icon="check" onClick={() => { close(); db.pages.update(page.id, { check: undefined, textOk: 'kept' }) }}>Keep it</MenuItem>
+          </div>
+        </Sheet>
+      )}
       {sheet?.kind === 'delete' && page && (
         <ConfirmSheet title={`Delete page ${at + 1}?`} action="Delete" onClose={close}
           text={pages.length === 1 ? 'This is the only page, so the whole scan will be deleted.' : 'This page will be gone for good.'}
@@ -149,7 +158,7 @@ export default function Document() {
   )
 }
 
-const CHECK = { corners: 'Check corners', blur: 'Looks blurry' }
+const CHECK = { corners: 'Check corners', blur: 'Looks blurry', text: 'No text' }
 
 function PageCard({ page, n, mark, reading, onOpen, onMenu }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: page.id })
