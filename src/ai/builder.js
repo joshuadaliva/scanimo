@@ -6,7 +6,11 @@ let worker // null = not possible here
 const open = new Map()
 let last = 0
 
-const here = async (name, args) => (name === 'build' ? (await import('./build')).buildPage(...args) : (await import('./prepare')).preparePage(...args))
+const here = async (name, args) => {
+  if (name === 'build') return (await import('./build')).buildPage(...args)
+  if (name === 'words') return (await import('./words')).hasWords(...args)
+  return (await import('./prepare')).preparePage(...args)
+}
 
 function start() {
   if (worker !== undefined) return
@@ -49,5 +53,7 @@ function run(name, ...args) {
 }
 
 export const preparePage = (result) => run('prepare', result)
+// Is there any text on this page? When that cannot be found out, it counts as yes.
+export const hasWords = (result) => run('words', result).catch(() => true)
 // Only what the builder needs goes over: a page also holds its photo and more.
 export const buildPage = (reply, { w, h, filter, result }, opts) => run('build', reply, { w, h, filter, result }, opts)

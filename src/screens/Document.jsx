@@ -8,7 +8,7 @@ import { db, deleteDoc, deletePages, pagesOf, reorderPages, updateDoc } from '..
 import { getDraft, openPage } from '../draft'
 import { Mark, SelectHeader, useSelection } from '../select'
 import { keyWorks } from '../prefs'
-import AiBanner from '../components/AiBanner'
+import AiButton, { useAiButton } from '../components/AiButton'
 import ExportSheet from '../components/ExportSheet'
 import { AiTag, BlobImage, Button, ConfirmSheet, Icon, IconButton, KeyNotice, MenuItem, NameSheet, Notice, OFF, Sheet, TopBar } from '../components/ui'
 
@@ -20,6 +20,7 @@ export default function Document() {
   const [sheet, setSheet] = useState(null)
   const [note, setNote] = useState(useLocation().state?.note) // pages the AI scan skipped
   const sel = useSelection()
+  const working = useAiButton()
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 280, tolerance: 8 } }),
@@ -63,7 +64,6 @@ export default function Document() {
         <IconButton icon="pen" label="Rename" onClick={() => setSheet({ kind: 'rename' })} />
       </TopBar>}
       <main className={`mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3.5 px-5 pt-3 ${aiReady ? 'pb-32' : 'pb-64'}`}>
-        {!sel.on && <AiBanner />}
         <p className="text-sm text-muted">{sel.on ? 'Tap pages to add or remove them.' : 'Hold a page to select it, or hold and drag to change the order.'}</p>
         <DndContext sensors={sensors} collisionDetection={closestCenter}
           onDragStart={() => navigator.vibrate?.(8)}
@@ -84,8 +84,10 @@ export default function Document() {
             </ul>
           </SortableContext>
         </DndContext>
+        {working && !sel.on && <div className="h-16" />}
       </main>
       <div className="safe-bottom fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface px-5 pt-3.5">
+        {!sel.on && <AiButton className="absolute bottom-full mb-4" />}
         {!aiReady && <div className="mx-auto mb-3 max-w-xl"><KeyNotice from={sel.on && chosen.length ? aiPath : `/doc/${id}`} /></div>}
         <div className={`mx-auto flex max-w-xl ${sel.on ? 'gap-2' : 'gap-2.5'}`}>
           <Button icon="marker" look="marker" className={`${sel.on ? 'flex-[1.4] gap-1.5 px-2 text-[15px]' : 'flex-[1.4]'} ${aiReady ? '' : OFF}`} disabled={!aiReady || (sel.on ? !chosen.length : !pages.length)} onClick={() => go(aiPath)}>Scan with AI</Button>

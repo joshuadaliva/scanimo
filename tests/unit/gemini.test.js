@@ -11,7 +11,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (url, o) => {
     sent.push(JSON.parse(o.body).generationConfig)
     const a = answers.shift()
-    return { ok: !a.error, status: a.error || 200, json: async () => (a.error ? { error: { message: a.message } } : { candidates: [{ content: { parts: [{ text: '{"texts":[]}' }] } }] }) }
+    return { ok: !a.error, status: a.error || 200, json: async () => (a.error ? { error: { message: a.message, details: a.details } } : { candidates: [{ content: { parts: [{ text: '{"texts":[]}' }] } }] }) }
   })
 })
 afterEach(() => vi.useRealTimers())
@@ -60,3 +60,25 @@ test('limit and bad key are told apart', async () => {
   answers = [{ error: 400, message: 'API key not valid' }]
   await expect(read('gemini-9-d')).rejects.toMatchObject({ kind: 'key' })
 })
+
+const limits = [
+  ['Google says how long', { details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '31s' }] }, 'limit', 31000],
+  ['parts of a second', { details: [{ retryDelay: '4.2s' }] }, 'limit', 4200],
+  ['only written in the message', { message: 'Quota exceeded. Please retry in 45.06576809s.' }, 'limit', 45066],
+  ['per minute', { details: [{ violations: [{ quotaId: 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier' }] }, { retryDelay: '20s' }] }, 'limit', 20000],
+  ['no details at all', { message: 'Resource has been exhausted (e.g. check quota).' }, 'limit', undefined],
+  ['details of an unknown kind', { details: [null, { retryDelay: 'soon' }, { violations: [null] }] }, 'limit', undefined],
+  ['details that are not a list', { details: 'x' }, 'limit', undefined],
+  ['today is used up, even when a short wait is offered', { details: [{ violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '20' }] }, { retryDelay: '31s' }] }, 'daily', undefined, /today/],
+  ['a very long wait', { details: [{ retryDelay: '3600s' }] }, 'daily', undefined, /60 minutes/],
+  ['a model that is not free', { message: 'Quota exceeded for metric: x, limit: 0, model: y' }, 'daily', undefined, /not free/],
+  ['a limit of 20 is not a limit of 0', { message: 'Quota exceeded for metric: x, limit: 20, model: y' }, 'limit', undefined],
+]
+for (const [name, a, kind, wait, says] of limits) {
+  test(`limit: ${name}`, async () => {
+    answers = [{ error: 429, message: 'quota', ...a }]
+    const e = await read('gemini-9-e').catch((x) => x)
+    expect([e.kind, e.wait]).toEqual([kind, wait])
+    if (says) expect(e.message).toMatch(says)
+  })
+}

@@ -8,26 +8,28 @@ import { allText } from './layout'
 
 const AT_ONCE = 2
 // These hit every page the same way, so the others wait instead of failing too.
-const STOPS = ['key', 'limit', 'network']
+const STOPS = ['key', 'limit', 'daily', 'network']
 
-let state = { items: [], stopped: false }
+let state = { items: [], stopped: false, rest: 0 } // rest: after a limit, no page is sent before this time
 let lanes = AT_ONCE
-const running = new Map() // item key -> { stop, alone }
-let rest = 0 // after a limit, no new page before this time
-const REST = 8000
+const running = new Map() // item key -> { stop, tried }
+const prepared = new Map() // item key -> what a page that has to wait can use again
+let tried = 0 // how often there was a rest since a page was finished
+const REST = 8000 // when Google does not say how long
 const listeners = new Set()
 const emit = (next) => { state = { ...state, ...next }; listeners.forEach((f) => f()) }
 
-// status: wait, prep, read, build (working), done, empty (no text), skipped, failed
+// status: wait, prep, read, build (working), rest (Gemini needs a break), done, empty (no text), skipped, failed
 const set = (item, more) => {
   if (!state.items.some((i) => i.key === item.key)) return
   emit({ items: state.items.map((i) => (i.key === item.key ? { ...i, ...more } : i)) })
 }
-const drop = (item) => emit({ items: state.items.filter((i) => i.key !== item.key) })
+const drop = (item) => { prepared.delete(item.key); emit({ items: state.items.filter((i) => i.key !== item.key) }) }
 
 export const getJob = () => state
 export const useJob = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f) }, getJob)
-const OPEN = ['wait', 'prep', 'read', 'build']
+const OPEN = ['wait', 'prep', 'read', 'build', 'rest']
+const QUEUED = ['wait', 'rest']
 export function summary({ items, stopped }) {
   const of = (...s) => items.filter((i) => s.includes(i.status))
   const failed = of('failed')
@@ -39,6 +41,8 @@ export function summary({ items, stopped }) {
   }
 }
 
+const fresher = () => { lanes = AT_ONCE; tried = 0; emit({ rest: 0 }) }
+
 let last = 0
 // pages: [{ id, n }]. n = its number in the scan. opts: { paper, model, matchFonts, keepImages }
 export function addPages(docId, pages, opts) {
@@ -46,7 +50,7 @@ export function addPages(docId, pages, opts) {
   // Anything still open is kept, and the new pages go behind it.
   const old = s.open.length || s.failed.length ? state.items.filter((i) => i.status !== 'failed' || !pages.some((p) => p.id === i.id)) : []
   const fresh = pages.filter((p) => !old.some((i) => i.id === p.id && OPEN.includes(i.status)))
-  if (!s.open.length) lanes = AT_ONCE
+  if (!s.open.length) fresher()
   emit({ stopped: false, items: [...old, ...fresh.map((p) => ({ key: ++last, id: p.id, n: p.n, docId, opts, status: 'wait' }))] })
   pump()
 }
@@ -54,15 +58,19 @@ export function addPages(docId, pages, opts) {
 export function cancel() {
   const all = [...running.values()]
   running.clear()
+  prepared.clear()
+  fresher()
   emit({ items: [], stopped: false })
-  rest = 0
   all.forEach((c) => c.stop.abort(new DOMException('Stopped', 'AbortError')))
 }
 export function retry(model) {
-  lanes = AT_ONCE
-  rest = 0
-  emit({ stopped: false, items: state.items.map((i) => (i.status === 'failed' ? { ...i, status: 'wait', error: null, opts: { ...i.opts, model } } : i.status === 'wait' ? { ...i, opts: { ...i.opts, model } } : i)) })
+  fresher()
+  emit({ stopped: false, items: state.items.map((i) => (i.status === 'failed' ? { ...i, status: 'wait', error: null, opts: { ...i.opts, model } } : QUEUED.includes(i.status) ? { ...i, status: 'wait', opts: { ...i.opts, model } } : i)) })
   pump()
+}
+// Does not wait for Gemini any longer, so another model can be picked.
+export function stopResting() {
+  emit({ stopped: true, rest: 0, items: state.items.map((i) => (i.status === 'rest' ? { ...i, status: 'failed' } : i)) })
 }
 export function skipFailed() {
   emit({ stopped: false, items: state.items.map((i) => (i.status === 'failed' ? { ...i, status: 'skipped', error: null } : i)) })
@@ -71,15 +79,15 @@ export function skipFailed() {
 
 function pump() {
   while (!state.stopped && running.size < lanes) {
-    const next = state.items.find((i) => i.status === 'wait')
+    const next = state.items.find((i) => QUEUED.includes(i.status))
     if (!next) return
-    const pause = rest - Date.now()
+    const pause = state.rest - Date.now()
     if (pause > 0) return void setTimeout(pump, pause)
     const stop = new AbortController()
-    const alone = lanes === 1
-    running.set(next.key, { stop, alone })
-    set(next, { status: 'prep' })
-    read(next, stop.signal).catch((e) => fail(next, e, stop.signal, alone)).finally(() => { running.delete(next.key); pump() })
+    const before = tried
+    running.set(next.key, { stop })
+    set(next, { status: next.status === 'rest' ? 'read' : 'prep', error: null })
+    read(next, stop.signal).catch((e) => fail(next, e, stop.signal, before)).finally(() => { running.delete(next.key); pump() })
   }
 }
 
@@ -89,11 +97,19 @@ async function read(item, signal) {
   const page = await db.pages.get(item.id)
   if (signal.aborted) return
   if (!page) return drop(item) // deleted meanwhile
-  const { scan, jpg } = await preparePage(page.result)
-  if (signal.aborted) return
+  let ready = prepared.get(item.key)
+  if (ready?.shape !== shape(page)) {
+    set(item, { status: 'prep' })
+    ready = { shape: shape(page), ...(await preparePage(page.result)) }
+    if (signal.aborted) return
+    prepared.set(item.key, ready)
+  }
+  const { scan, jpg } = ready
   set(item, { status: 'read' })
   const reply = await readPage(jpg, item.opts.model, signal)
   if (signal.aborted) return
+  tried = 0
+  prepared.delete(item.key)
   set(item, { status: 'build' })
   const ai = await buildPage(reply, scan ? { ...page, result: scan } : page, item.opts)
   if (scan) ai.scan = scan // what the AI saw, to compare with
@@ -107,15 +123,17 @@ async function read(item, signal) {
   set(item, { status: 'done' })
 }
 
-function fail(item, e, signal, alone) {
+function fail(item, e, signal, before) {
   if (signal.aborted) return
   if (e.kind === 'empty') return set(item, { status: 'empty' })
-  // Two at once can be too much for a free key: rest a little and go on one by one before giving up.
-  if (e.kind === 'limit' && !alone) {
+  // Two at once can be too much for a free key: rest and go on one by one. Another limit right after the rest: give up.
+  if (e.kind === 'limit' && !before) {
     lanes = 1
-    rest = Date.now() + REST
-    return set(item, { status: 'wait' })
+    tried = 1
+    emit({ rest: Math.max(state.rest, Date.now() + (e.wait === undefined ? REST : e.wait + 1000)) })
+    return set(item, { status: 'rest', error: e })
   }
+  prepared.delete(item.key)
   set(item, { status: 'failed', error: e })
   if (STOPS.includes(e.kind)) emit({ stopped: true })
 }

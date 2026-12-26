@@ -2,8 +2,9 @@
 import { callThrough } from '../cv'
 import { buildPage } from './build'
 import { preparePage } from './prepare'
+import { hasWords } from './words'
 
-const work = { build: buildPage, prepare: preparePage }
+const work = { build: buildPage, prepare: preparePage, words: hasWords }
 const asked = new Map()
 let last = 0
 callThrough((op, args, transfer) => new Promise((ok, no) => {

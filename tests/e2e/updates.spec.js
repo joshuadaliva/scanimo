@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { RELEASE } from '../../src/updates'
 import { makeScan } from './helpers'
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
@@ -23,7 +24,7 @@ test('just updated: the message says what changed, and stays until it is closed'
   await expect(news(page)).toContainText('Updated')
   await expect(news(page).getByRole('heading')).toContainText(/Version \d+\.\d+/)
   await expect(news(page)).toContainText(/[A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d\d [AP]M/)
-  await expect(news(page).getByRole('listitem')).toHaveCount(3)
+  await expect(news(page).getByRole('listitem')).toHaveCount(RELEASE.notes.length)
   await shot(page, 'news')
   await home(page)
   await expect(news(page)).toBeVisible()
@@ -66,6 +67,7 @@ test('the bar waits while the AI is reading pages', async ({ page }) => {
   const { docId } = await makeScan(page, 1)
   await page.goto(`/#/ai/${docId}`)
   await button(page, 'Scan 1 page with AI').click()
+  await expect(page.getByText('Gemini is reading it')).toBeVisible()
   await button(page, 'Back').click(); await button(page, 'Back').click()
   await expect(page.getByText(/Scanning with AI/)).toBeVisible()
   await page.evaluate(async () => (await import('/src/updates.js')).setReady())
