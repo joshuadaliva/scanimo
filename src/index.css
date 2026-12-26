@@ -88,8 +88,35 @@
 
 .beam { animation: beam 2.4s ease-in-out infinite alternate; }
 @keyframes beam { from { top: 0; } to { top: 100%; } }
-/* The piece of a sheet that missed the stack */
-.cut-off { animation: cut-off 0.45s ease-in forwards; }
-@keyframes cut-off { to { transform: translateY(150px) rotate(8deg); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .cut-off { display: none; } }
+/* Paper Stack. A sheet falls for 0.12s, lands with a small bounce, and the piece that missed the stack tumbles down. */
+.landed { transform-origin: 50% 100%; animation: landed 0.3s; }
+@keyframes landed {
+  0% { transform: translateY(-22px); background: var(--color-pen); border-color: var(--color-pen); animation-timing-function: ease-in; }
+  40% { transform: none; background: var(--color-pen); border-color: var(--color-pen); }
+  41% { background: var(--surface); border-color: var(--line); }
+  62% { transform: scaleY(0.78); }
+  82% { transform: scaleY(1.06); }
+}
+.perfect { animation: landed 0.3s, glow 0.5s 0.12s ease-out; }
+@keyframes glow { from { box-shadow: 0 0 0 1px rgb(35 64 224 / 0.75); } to { box-shadow: 0 0 0 14px rgb(35 64 224 / 0); } }
+.cut-off { animation: cut-off 0.75s forwards; }
+@keyframes cut-off {
+  0% { transform: translateY(-22px); background: var(--color-pen); animation-timing-function: ease-in; }
+  16% { transform: none; background: var(--color-pen); animation-timing-function: ease-in; }
+  17% { background: var(--surface); }
+  100% { transform: translate(calc(var(--turn) * 26px), 190px) rotate(calc(var(--turn) * 80deg)); opacity: 0; }
+}
+.cut-off.missed { animation-name: missed; }
+@keyframes missed {
+  0% { transform: translateY(-22px); background: var(--color-pen); animation-timing-function: ease-in; }
+  100% { transform: translate(calc(var(--turn) * 20px), 260px) rotate(calc(var(--turn) * 35deg)); background: var(--color-pen); opacity: 0; }
+}
+.next-sheet { animation: appear 0.12s 0.06s backwards; }
+@keyframes appear { from { opacity: 0; } }
+.pop { animation: pop 0.24s 0.1s ease-out; }
+@keyframes pop { 40% { transform: scale(1.18); } }
+@media (prefers-reduced-motion: reduce) {
+  .landed, .perfect, .next-sheet, .pop { animation: none; }
+  .cut-off { display: none; }
+}
 @media (prefers-reduced-motion: reduce) { .beam { animation: none; top: 50%; } }

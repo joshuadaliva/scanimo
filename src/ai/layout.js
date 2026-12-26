@@ -11,10 +11,11 @@ export const FONTS = {
 }
 export const styleFile = (font, bold, italic) => `/fonts/${FONTS[font].file}-${bold ? (italic ? 'bolditalic' : 'bold') : italic ? 'italic' : 'regular'}.ttf`
 
+const fonts = typeof document === 'undefined' ? self.fonts : document.fonts // a worker has its own
 // Register the fonts once. The browser only downloads the ones a page uses.
 for (const [id, f] of Object.entries(FONTS)) {
   for (const b of [false, true]) for (const i of [false, true]) {
-    document.fonts.add(new FontFace(f.css, `url(${styleFile(id, b, i)})`, { weight: b ? '700' : '400', style: i ? 'italic' : 'normal' }))
+    fonts.add(new FontFace(f.css, `url(${styleFile(id, b, i)})`, { weight: b ? '700' : '400', style: i ? 'italic' : 'normal' }))
   }
 }
 const cssFont = (font, bold, italic, px) => `${italic ? 'italic ' : ''}${bold ? 700 : 400} ${px}px "${FONTS[font].css}", "Scan Arial"`
@@ -26,10 +27,10 @@ export async function loadFonts(items) {
     const mixed = /<[biu]>/.test(t.text)
     for (const b of mixed ? [false, true] : [t.bold]) for (const i of mixed ? [false, true] : [t.italic]) need.add(cssFont(t.font, b, i, 20))
   }
-  await Promise.all([...need].map((f) => document.fonts.load(f, 'Aa')))
+  await Promise.all([...need].map((f) => fonts.load(f, 'Aa')))
 }
 
-const pen = document.createElement('canvas').getContext('2d')
+const pen = (typeof document === 'undefined' ? new OffscreenCanvas(1, 1) : document.createElement('canvas')).getContext('2d')
 export function measure(text, font, bold, italic) {
   pen.font = cssFont(font, bold, italic, 100)
   return pen.measureText(text).width / 100

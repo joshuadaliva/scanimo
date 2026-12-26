@@ -50,7 +50,7 @@ const build = (page, o = {}) => page.evaluate(async ({ W, H, o }) => {
     out.around = 255; out.inside = [...d.slice((Math.round(q.height * 0.27) * q.width + (q.width >> 1)) * 4, (Math.round(q.height * 0.27) * q.width + (q.width >> 1)) * 4 + 3)]
     for (let y = 0; y < q.height; y++) for (let x = 0; x < q.width; x++) if (Math.hypot(x - q.width / 2, y - q.height / 2) * k > 57) out.around = Math.min(out.around, d[(y * q.width + x) * 4 + 1])
   }
-  const zip = await readZip((await makeFiles((o.pages || [true]).map((on, i) => ({ ...p, n: i + 1, ai: on ? ai : { ...ai, parts: undefined } })), 'docx', 'x', true)).files[0])
+  const zip = await readZip((await makeFiles((o.pages || [true]).map((on, i) => ({ ...p, n: i + 1, ai: on ? ai : { ...ai, parts: { top: 0, fixed: true } } })), 'docx', 'x', true)).files[0])
   out.files = {}
   for (const [name, f] of zip) if (/\.(xml|rels)$/.test(name)) out.files[name] = await f.text()
   return out
@@ -103,14 +103,17 @@ test('Word: the logo and top lines are a real header, the title is not', async (
   // Every file is valid XML
   expect(await page.evaluate((all) => Object.entries(all).filter(([, x]) => new DOMParser().parseFromString(x, 'text/xml').querySelector('parsererror')).map(([n]) => n), files)).toEqual([])
 })
-for (const [name, o] of Object.entries({ 'the page has none': { header: false }, 'an older answer without it': { old: true } })) {
-  test(`Word: no header when ${name}`, async ({ page }) => {
-    const { files } = await build(page, o)
-    expect(Object.keys(files).filter((f) => /header|footer/.test(f))).toEqual([])
-    expect(files['word/document.xml']).not.toContain('headerReference')
-    expect(files['word/document.xml']).toContain('FINANCIAL REPORT OF THE YEAR')
-  })
-}
+test('Word: no header when the page has none', async ({ page }) => {
+  const { files } = await build(page, { header: false })
+  expect(Object.keys(files).filter((f) => /header|footer/.test(f))).toEqual([])
+  expect(files['word/document.xml']).not.toContain('headerReference')
+  expect(files['word/document.xml']).toContain('FINANCIAL REPORT OF THE YEAR')
+})
+test('Word: a page that was read before headers existed gets one too', async ({ page }) => {
+  const { files } = await build(page, { old: true })
+  for (const s of ['Republic of Somewhere', 'Farmers Association', '<pic:pic']) expect(files['word/header1.xml']).toContain(s)
+  expect(files['word/document.xml']).toContain('FINANCIAL REPORT OF THE YEAR'); expect(files['word/header1.xml']).not.toContain('FINANCIAL')
+})
 test('Word: a page without a header does not repeat the one of the page before', async ({ page }) => {
   const { files } = await build(page, { pages: [false, true, false] })
   const refs = files['word/document.xml'].split('<w:sectPr>').slice(1).map((s) => /<w:headerReference[^>]+r:id="rIdPart(\d)"/.exec(s)?.[1])

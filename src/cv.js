@@ -1,9 +1,13 @@
-// Talks to public/cv-worker.js and handles canvases.
+// Talks to public/cv-worker.js and handles canvases. Also used inside ai/build-worker.js, where there is no document.
+const offscreen = typeof document === 'undefined'
+let other // there, the app passes the work on, so the big scanner engine is loaded only once
+export const callThrough = (f) => { other = f }
 let worker
 let seq = 0
 const waiting = new Map()
 
-function call(op, args = {}, transfer = []) {
+export function call(op, args = {}, transfer = []) {
+  if (other) return other(op, args, transfer)
   if (!worker) {
     worker = new Worker('/cv-worker.js')
     worker.onmessage = ({ data }) => {
@@ -30,7 +34,7 @@ function call(op, args = {}, transfer = []) {
 export const warmup = () => call('warmup')
 
 export function newCanvas(w, h) {
-  const c = document.createElement('canvas')
+  const c = offscreen ? new OffscreenCanvas(1, 1) : document.createElement('canvas')
   c.width = Math.max(1, Math.round(w))
   c.height = Math.max(1, Math.round(h))
   return c
@@ -148,10 +152,14 @@ export function rotate(canvas, deg) {
 }
 
 export const toBlob = (canvas, q = 0.88) =>
-  new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error('Could not save the picture.'))), 'image/jpeg', q))
+  offscreen ? canvas.convertToBlob({ type: 'image/jpeg', quality: q }) : new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error('Could not save the picture.'))), 'image/jpeg', q))
 
 // Reads a photo file into a canvas, right side up.
 export async function readPhoto(blob, max = 3000) {
+  if (offscreen) {
+    const img = await createImageBitmap(blob)
+    try { return shrink(img, img.width, img.height, max) } finally { img.close() }
+  }
   const url = URL.createObjectURL(blob)
   try {
     const img = new Image()

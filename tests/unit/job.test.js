@@ -8,7 +8,7 @@ const calls = [] // { id, model, signal, ok, no }
 vi.mock('../../src/db', () => ({ db: { pages: { get: async (id) => pages.get(id) } }, saveAi: async (id, ai) => { saved.push(id); ais.push(ai) } }))
 vi.mock('../../src/cv', () => ({ readPhoto: async (b) => b, toBlob: async (b) => b, shrink: (b) => b, straighten: async (b) => { if (b.broken) throw new Error('no memory'); return b.tilted ? { ...b, size: 9 } : null } }))
 vi.mock('../../src/ai/layout', () => ({ allText: () => '' }))
-vi.mock('../../src/ai/build', () => ({ buildPage: async (reply) => { if (reply === 'empty') throw Object.assign(new Error('No text'), { kind: 'empty' }); return { items: [] } } }))
+vi.mock('../../src/ai/builder', async () => ({ preparePage: (await vi.importActual('../../src/ai/prepare')).preparePage, buildPage: async (reply) => { if (reply === 'empty') throw Object.assign(new Error('No text'), { kind: 'empty' }); return { items: [] } } }))
 vi.mock('../../src/ai/gemini', () => ({
   readPage: (jpg, model, signal) => new Promise((ok, no) => {
     calls.push({ id: jpg.id, size: jpg.size, model, ok, no })
