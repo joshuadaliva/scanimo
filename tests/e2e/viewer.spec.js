@@ -102,7 +102,7 @@ test('edit from the viewer comes back to the same page', async ({ page }) => {
   await page.goto(`/#/view/${ids[1]}`)
   await page.getByRole('button', { name: 'Edit' }).click()
   await page.getByRole('button', { name: 'Grayscale' }).click()
-  await page.getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('button', { name: 'Done' }).click()
   await expect(title(page)).toHaveText('Page 2 of 2')
   expect((await readDb(page, ids[1])).filter).toBe('gray')
 })

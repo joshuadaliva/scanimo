@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, deleteDoc, deletePages, pagesOf } from '../db'
 import { getDraft, openPage } from '../draft'
 import { contain, useZoom } from '../zoom'
 import AiPage, { useFonts } from '../components/AiPage'
 import ExportSheet from '../components/ExportSheet'
-import { BlobImage, ConfirmSheet, Icon, IconButton, MenuItem, Sheet, Spinner, TopBar } from '../components/ui'
+import { BlobImage, Button, ConfirmSheet, Icon, IconButton, MenuItem, Sheet, Spinner, TopBar } from '../components/ui'
 
 // One page, big. Swipe or use the arrows for the others.
 export default function Viewer() {
   const id = Number(useParams().pageId)
   const go = useNavigate()
+  const fresh = useSearchParams()[0].has('new') ? '?new' : '' // just scanned: shows Save, also after an edit
   const [scan, setScan] = useState(!!useLocation().state?.scan) // show the scan, not the AI page
   const [sheet, setSheet] = useState(null)
   const [pull, setPull] = useState({ dx: 0, ease: false })
@@ -28,7 +29,7 @@ export default function Viewer() {
   const at = pages.findIndex((p) => p.id === id)
 
   const open = (n) => {
-    if (pages[n]) go(`/view/${pages[n].id}`, { replace: true })
+    if (pages[n]) go(`/view/${pages[n].id}${fresh}`, { replace: true })
   }
   // Slides the page out first, then opens the other one in the same place.
   const turn = (by) => {
@@ -52,7 +53,7 @@ export default function Viewer() {
   const page = pages[at]
   if (!page) return <Navigate to={now.doc ? `/doc/${now.doc.id}` : '/'} replace />
 
-  const back = `/view/${id}`
+  const back = `/view/${id}${fresh}`
   const close = () => setSheet(null)
   const edit = (erase) => {
     openPage(page, at + 1, back)
@@ -63,7 +64,7 @@ export default function Viewer() {
     close()
     const next = pages[at + 1] || pages[at - 1]
     if (!next) { await deleteDoc(page.docId); return go('/', { replace: true }) }
-    go(`/view/${next.id}`, { replace: true })
+    go(`/view/${next.id}${fresh}`, { replace: true })
     await deletePages(page.docId, [id])
   }
   const tool = (icon, text, onClick, mark) => (
@@ -115,6 +116,8 @@ export default function Viewer() {
           {page.ai ? tool('marker', page.ai.checked ? 'AI' : 'Check AI', () => go(`/compare/${id}`, { state: { back } }), !page.ai.checked) : tool('marker', 'AI', () => go(`/ai/${page.docId}?pages=${id}`))}
           {tool('share', 'Export', () => setSheet('export'))}
         </div>
+        {/* The page is already kept. This goes to the whole scan. */}
+        {fresh && <div className="mx-auto mt-2 flex max-w-xl px-5"><Button className="flex-1" onClick={() => go(`/doc/${page.docId}`, { replace: true })}>Save</Button></div>}
       </div>
       {sheet === 'export' && <ExportSheet doc={now.doc} pages={pages} start={[id]} onClose={close} />}
       {sheet === 'menu' && (

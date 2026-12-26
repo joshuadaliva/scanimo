@@ -1,4 +1,4 @@
-// The page being worked on, between the camera, corners and filters screens.
+// The page being worked on, between the camera, corners, filters and eraser screens.
 import { applyFilter, findPaper, isBlurry, readPhoto, rotate, shrink, toBlob, warp, GUESS, WHOLE } from './cv'
 import { savePage } from './db'
 import { erased, moveStrokes } from './erase'

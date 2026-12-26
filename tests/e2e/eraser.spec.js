@@ -94,8 +94,8 @@ test('from the editor, then another look and other corners: the mark stays away'
   await button(page, 'Grayscale').click()
   await button(page, 'Adjust corners').click()
   await button(page, 'Whole photo').click()
-  await button(page, 'Straighten page').click()
-  await button(page, 'Save').click()
+  await button(page, 'Next').click()
+  await button(page, 'Done').click()
   await expect.poll(async () => (await readDb(page, ids[0])).corners[0].x).toBe(0)
   // The same mark is now at another place of the bigger page.
   const at = [(90 + 720 * 0.2) / 900, (120 + 960 * 0.8) / 1200]

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { findPaper, isBlurry, likeness, shrink, warmup } from '../cv'
+import { WHOLE, findPaper, isBlurry, likeness, newCanvas, shrink, warmup } from '../cv'
 import { quickSave, startDraft } from '../draft'
 import { pagesOf } from '../db'
 import { usePhotoUpload } from '../upload'
@@ -10,6 +10,7 @@ import { BlobImage, Button, Icon, IconButton, Notice, Spinner } from '../compone
 const HOLD = 1100 // ms the paper must stay still before auto-capture
 const WAIT = 3500 // ms to wait for a sharp picture. After that it is taken anyway, and marked.
 const SAME = 0.78 // below this likeness, another page is in the same place
+const EDGE = 28 // room for the shadow around a jumping page
 const moved = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p.x - b[i].x, p.y - b[i].y)))
 
 export default function Camera() {
@@ -29,7 +30,7 @@ export default function Camera() {
   const [hold, setHold] = useState(0)
   const [soft, setSoft] = useState(false) // waiting for a sharp picture
   const [auto, setAuto] = useState(true)
-  const [many, setMany] = useState(!!docId && !pageId)
+  const [many, setMany] = useState(!!docId && !pageId && !params.has('one'))
   const [torch, setTorch] = useState(null) // null = this phone can't
   const [zoom, setZoom] = useState(null) // { min, max, now }, null = this phone can't
   const pinch = useRef({ at: new Map(), want: null })
@@ -38,6 +39,9 @@ export default function Camera() {
   const [error, setError] = useState('')
   const queue = useRef(Promise.resolve())
   const gone = useRef(false)
+  const slot = useRef() // the corner where scanned pages are collected
+  const [jumps, setJumps] = useState([]) // pages on their way to it
+  const [landed, setLanded] = useState('') // the last page that got there
   const target = useRef()
   target.current = { docId: target.current?.docId || docId, pageId, folderId }
 
@@ -102,6 +106,7 @@ export default function Camera() {
     }
     // Many pages: keep the camera open, save in the background one by one.
     setSaving((n) => n + 1)
+    jump(photo)
     queue.current = queue.current.then(async () => {
       try {
         const id = await quickSave(photo, target.current)
@@ -111,11 +116,53 @@ export default function Camera() {
         }
       } catch (e) {
         setError(e.message)
+        setLanded('') // it was not saved
       } finally {
         setSaving((n) => n - 1)
       }
     })
     setTimeout(() => { live.current.busy = false }, 500)
+  }
+  // Cuts the paper out right where it is on the screen, so it can jump to the corner.
+  // It is drawn once with its shadow, so the phone only has to move one picture.
+  function jump(photo) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const v = video.current
+    const r = box.current.getBoundingClientRect()
+    const k = Math.max(r.width / v.videoWidth, r.height / v.videoHeight)
+    const w = v.videoWidth * k
+    const h = v.videoHeight * k
+    const left = r.left + (r.width - w) / 2
+    const top = r.top + (r.height - h) / 2
+    const at = (live.current.last || WHOLE).map((p) => [Math.min(r.right, Math.max(r.left, left + p.x * w)), Math.min(r.bottom, Math.max(r.top, top + p.y * h))])
+    const xs = at.map((p) => p[0])
+    const ys = at.map((p) => p[1])
+    const x = Math.min(...xs)
+    const y = Math.min(...ys)
+    const page = { id: performance.now(), x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }
+    const sharp = Math.min(2, devicePixelRatio || 1)
+    const c = newCanvas(Math.round((page.w + EDGE * 2) * sharp), Math.round((page.h + EDGE * 2) * sharp))
+    const g = c.getContext('2d')
+    g.scale(sharp, sharp)
+    g.translate(EDGE - x, EDGE - y)
+    g.beginPath()
+    at.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...p))
+    g.closePath()
+    g.shadowColor = 'rgba(0,0,0,.5)'
+    g.shadowBlur = 18 * sharp
+    g.shadowOffsetY = 6 * sharp
+    g.fill()
+    g.shadowColor = 'transparent'
+    g.clip()
+    g.drawImage(photo, left, top, w, h)
+    const tiny = newCanvas(Math.round(page.w / 3), Math.round(page.h / 3))
+    tiny.getContext('2d').drawImage(c, EDGE * sharp, EDGE * sharp, page.w * sharp, page.h * sharp, 0, 0, tiny.width, tiny.height)
+    setJumps((l) => [...l, { ...page, canvas: c, tiny: tiny.toDataURL() }])
+  }
+  function land(page) {
+    setJumps((l) => l.filter((p) => p !== page))
+    setLanded(page.tiny)
+    slot.current?.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.22)' }, { transform: 'scale(.95)' }, { transform: 'scale(1)' }], { duration: 320, easing: 'ease-out' })
   }
   const shoot = useRef()
   shoot.current = capture
@@ -214,7 +261,7 @@ export default function Camera() {
     onPointerCancel: (e) => pinch.current.at.delete(e.pointerId),
   }
 
-  const count = pages.length + saving
+  const count = Math.max(0, pages.length + saving - jumps.length) // goes up when the page lands
   const leave = () => (docId ? go(`/doc/${docId}`) : go('/'))
   const hint = !quad ? 'Point at a paper' : !auto ? 'Page found' : live.current.taken ? 'Saved. Show the next page' : soft ? 'Blurry. Hold still, or move back a little' : 'Page found. Hold still…'
 
@@ -275,16 +322,45 @@ export default function Camera() {
               <circle cx="42" cy="42" r="29" fill="#fff" />
             </svg>
           </button>
-          {count > 0 && !pageId ? (
-            <button type="button" disabled={!docId || saving > 0} onClick={() => go(`/doc/${docId}`)} aria-label={`Done, open the ${count} scanned`} className="relative flex size-14 items-center justify-center">
-              {pages.length ? <BlobImage blob={pages.at(-1).thumb} alt="" className="max-h-13 max-w-10 rounded" /> : <Spinner size={22} />}
+          <div ref={slot} className="size-14">
+            {count > 0 && !pageId && <button type="button" disabled={!docId || saving > 0} onClick={() => go(`/doc/${docId}`)} aria-label={`Done, open the ${count} scanned`} className="relative flex size-14 items-center justify-center">
+              {landed ? <img src={landed} alt="" className="max-h-13 max-w-10 rounded" /> : pages.length ? <BlobImage blob={pages.at(-1).thumb} alt="" className="max-h-13 max-w-10 rounded" /> : <Spinner size={22} />}
               <span className="absolute -top-1 -right-0.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-pen px-1.5 text-[13px] font-bold">{count}</span>
-            </button>
-          ) : <span className="size-14" />}
+            </button>}
+          </div>
         </div>
+      </div>
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-20 overflow-hidden">
+        {jumps.map((p) => <Jump key={p.id} page={p} to={slot} onEnd={() => land(p)} />)}
       </div>
       <input ref={file} type="file" accept="image/*" multiple={!pageId} hidden onChange={(e) => { upload.start([...e.target.files]); e.target.value = '' }} />
       <Notice onClose={() => { setError(''); upload.clear() }}>{error || upload.error}</Notice>
+    </div>
+  )
+}
+
+// A page that hops up and jumps to the corner. Sideways and down are moved apart, which makes the curve.
+function Jump({ page, to, onEnd }) {
+  const side = useRef()
+  const down = useRef()
+  useLayoutEffect(() => {
+    down.current.replaceChildren(page.canvas)
+    const t = to.current.getBoundingClientRect()
+    const dx = t.left + t.width / 2 - page.x - page.w / 2
+    const dy = t.top + t.height / 2 - page.y - page.h / 2
+    const time = { duration: 620, fill: 'forwards' }
+    const a = side.current.animate([{ transform: 'none' }, { transform: `translateX(${dx}px)` }], { ...time, easing: 'cubic-bezier(.45,0,.6,1)' })
+    const b = down.current.animate([
+      { transform: 'none', easing: 'ease-out' },
+      { transform: 'translateY(-26px) scale(.92) rotate(-2deg)', offset: 0.28, easing: 'cubic-bezier(.5,0,.8,.6)' },
+      { transform: `translateY(${dy}px) scale(${Math.min(40 / page.w, 52 / page.h)}) rotate(0deg)` },
+    ], time)
+    b.onfinish = onEnd
+    return () => { b.onfinish = null; a.cancel(); b.cancel() }
+  }, [])
+  return (
+    <div ref={side} className="absolute" style={{ left: page.x - EDGE, top: page.y - EDGE, width: page.w + EDGE * 2, height: page.h + EDGE * 2 }}>
+      <div ref={down} className="size-full *:size-full" />
     </div>
   )
 }

@@ -29,9 +29,9 @@ function Editor({ draft }) {
     setAsk(false)
     setBusy(true)
     try {
-      const id = await saveDraft(draft)
+      await saveDraft(draft)
       clearDraft()
-      go(draft.back || `/doc/${id}`, { replace: true })
+      go(draft.back, { replace: true })
     } catch (e) {
       setBusy(false)
       setError(saveError(e))
@@ -41,7 +41,7 @@ function Editor({ draft }) {
 
   return (
     <div className="flex h-dvh touch-pan-x touch-pan-y flex-col">
-      <TopBar title={draft.number ? `Page ${draft.number}` : 'Choose a look'} onBack={() => { keep(); draft.editing ? go(draft.back) : go(-1) }} />
+      <TopBar title={`Page ${draft.number}`} onBack={() => { keep(); go(draft.back) }} />
       {canvas ? <Preview canvas={canvas} turn={turn} />
         : <div className="flex min-h-0 flex-1 items-center justify-center">{!look.error && <Spinner />}</div>}
       <div className="safe-bottom shrink-0 border-t border-line bg-surface px-5 pt-4">
@@ -58,11 +58,11 @@ function Editor({ draft }) {
             ))}
           </div>
           <div className="flex gap-2">
-            <IconButton icon="crop" label="Adjust corners" className="h-14 w-12.5 bg-ground" onClick={() => { keep(); draft.editing ? go('/crop') : go(-1) }} />
+            <IconButton icon="crop" label="Adjust corners" className="h-14 w-12.5 bg-ground" onClick={() => { keep(); go('/crop') }} />
             <IconButton icon="left" label="Rotate left" className="h-14 w-12.5 bg-ground" onClick={() => setTurn(turn - 90)} />
             <IconButton icon="right" label="Rotate right" className="h-14 w-12.5 bg-ground" onClick={() => setTurn(turn + 90)} />
             <IconButton icon="eraser" label="Erase marks" className="h-14 w-12.5 bg-ground" disabled={!canvas} onClick={() => { keep(); go('/erase') }} />
-            <Button className="min-w-0 flex-1" busy={busy} disabled={!canvas || !!look.error} onClick={() => save()}>Save</Button>
+            <Button className="min-w-0 flex-1" busy={busy} disabled={!canvas || !!look.error} onClick={() => save()}>Done</Button>
           </div>
         </div>
       </div>

@@ -78,6 +78,7 @@ const LOOKS = {
   primary: 'bg-pen text-white',
   plain: 'bg-surface text-ink border border-edge',
   white: 'bg-white text-[#12192b]',
+  night: 'border border-nightline bg-night2 text-white',
   danger: 'bg-[#b42318] text-white',
   marker: 'bg-marker text-[#12192b]',
 }

@@ -19,7 +19,7 @@ const photo = (page) => page.evaluate(async () => {
 async function upload(page) {
   await page.goto('/#/')
   await page.locator('input[type=file]').setInputFiles(await photo(page))
-  await button(page, 'Straighten page').click()
+  await button(page, 'Next', true).click()
   await button(page, 'Save', true).click()
   await expect(button(page, 'Open page 1')).toBeVisible({ timeout: 20000 })
   return page.evaluate(async () => { const { db } = await import('/src/db.js'); const p = (await db.pages.toArray()).at(-1); return { id: p.id, filter: p.filter, quality: p.quality, long: Math.max(p.w, p.h), bytes: p.result.size, name: (await db.docs.get(p.docId)).name } })
@@ -79,7 +79,7 @@ test('best quality is bigger than balanced, and editing an old scan keeps its ow
   expect(best.bytes).toBeGreaterThan(normal.bytes)
   await openScan(page, 1)
   await button(page, 'Open page 1').click(); await button(page, 'Edit', true).click()
-  await button(page, 'B&W').click(); await button(page, 'Save', true).click()
+  await button(page, 'B&W').click(); await button(page, 'Done', true).click()
   await expect.poll(async () => (await readDb(page, normal.id)).filter).toBe('bw')
   const p = await readDb(page, normal.id)
   expect([p.quality, Math.max(p.w, p.h)]).toEqual(['balanced', 2400])

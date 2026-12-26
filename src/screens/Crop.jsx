@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { GUESS, WHOLE, detect, validCorners } from '../cv'
-import { getDraft, photoOf, setCorners as keepCorners } from '../draft'
+import { pagesOf } from '../db'
+import { clearDraft, getDraft, photoOf, saveDraft, setCorners as keepCorners } from '../draft'
 import { contain, useZoom } from '../zoom'
 import { Button, Icon, Notice, Spinner, TopBar } from '../components/ui'
+import { saveError } from './Filters'
 
 const NAMES = ['Top left', 'Top right', 'Bottom right', 'Bottom left']
 const SIDES = ['Top', 'Right', 'Bottom', 'Left']
@@ -37,7 +39,8 @@ function Editor({ draft }) {
   const loupe = useRef()
   const [corners, setCorners] = useState(draft.corners)
   const [drag, setDrag] = useState(null) // { point } while a finger is down
-  const [note, setNote] = useState(!draft.found ? 'No paper edges found. Drag the corners to the page.' : draft.blurry ? 'This photo looks blurry. Retake it for clearer text.' : '')
+  const [note, setNote] = useState(!draft.found ? 'No paper edges found. Drag the corners to the page.' : draft.blurry ? 'This photo looks blurry. Scan again for clearer text.' : '')
+  const [busy, setBusy] = useState(false)
   const { photo } = draft
 
   const zoom = useZoom({ size: contain(photo.width, photo.height, PAD), pad: PAD, grab })
@@ -124,16 +127,28 @@ function Editor({ draft }) {
       setNote(c ? '' : 'No paper edges found. Drag the corners to the page.')
     } catch (e) { setNote(e.message) }
   }
-  function next() {
+  // A saved page goes back to its editor. A new scan is saved here, and opens with its options.
+  async function next() {
     if (!validCorners(corners)) return setNote('The corners are crossed. Drag them back to the page’s corners.')
     keepCorners(draft, corners)
-    go('/filters')
+    if (draft.editing) return go('/filters')
+    setBusy(true)
+    try {
+      const docId = await saveDraft(draft)
+      const id = draft.pageId || (await pagesOf(docId)).at(-1).id
+      clearDraft()
+      go(`/view/${id}?new`, { replace: true })
+    } catch (e) {
+      setBusy(false)
+      setNote(saveError(e))
+    }
   }
   const retake = () => {
     const q = new URLSearchParams()
     if (draft.docId) q.set('doc', draft.docId)
     if (draft.pageId) q.set('page', draft.pageId)
     if (draft.folderId) q.set('folder', draft.folderId)
+    q.set('one', '') // the same page again, not many pages
     go(`/camera?${q}`, { replace: true })
   }
   const tool = (icon, text, onClick) => (
@@ -143,7 +158,7 @@ function Editor({ draft }) {
 
   return (
     <div className="flex h-dvh touch-pan-x touch-pan-y flex-col bg-night text-white">
-      <TopBar title="Adjust corners" onBack={() => go(-1)} />
+      <TopBar title="Adjust corners" onBack={() => !busy && go(-1)} />
       <div {...zoom.area} aria-label="Photo. Pinch to zoom." className="relative min-h-0 flex-1 overflow-hidden bg-[#05080f] select-none">
         {size && (
           <div {...zoom.content}>
@@ -175,11 +190,13 @@ function Editor({ draft }) {
       </div>
       <div className="safe-bottom mx-auto flex w-full max-w-xl shrink-0 flex-col gap-3 px-5 pt-3">
         <div className="flex">
-          {!draft.editing && tool('camera', 'Retake', retake)}
           {tool('scan', 'Find edges', findEdges)}
           {tool('full', 'Whole photo', () => { setCorners(WHOLE); setNote('') })}
         </div>
-        <Button look="white" onClick={next}>Straighten page</Button>
+        <div className="flex gap-2.5">
+          {!draft.editing && <Button icon="camera" look="night" className="flex-1" disabled={busy} onClick={retake}>Scan again</Button>}
+          <Button look="white" className="flex-1" busy={busy} onClick={next}>Next</Button>
+        </div>
       </div>
       <Notice onClose={() => setNote('')}>{note}</Notice>
     </div>
