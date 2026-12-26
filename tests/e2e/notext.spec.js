@@ -63,21 +63,41 @@ test('an empty paper counts as no text', async ({ page }) => {
   await page.goto('/'); await upload(page, 'empty')
   await expect(sheet(page)).toBeVisible()
 })
-test('Next before the check is done: it asks first, and Keep it goes on by itself', async ({ page }) => {
-  await slowCheck(page, 1500)
+const checking = (page) => button(page, 'Checking')
+test('while it checks, Next is locked, and there is no other message', async ({ page }) => {
+  await slowCheck(page, 2000)
   await page.goto('/'); await upload(page, 'wall')
-  await button(page, 'Next').click()
-  await expect(button(page, 'Next')).toBeDisabled()
-  await expect(sheet(page)).toBeVisible(); await expect(page).toHaveURL(/crop/)
+  await expect(checking(page)).toBeDisabled(); await expect(button(page, 'Next')).toHaveCount(0)
+  await expect(page.locator('.sweep')).toBeVisible(); await expect(page.getByRole('alert')).toHaveCount(0)
+  await checking(page).click({ force: true }); await page.waitForTimeout(300); await expect(page).toHaveURL(/crop/)
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/checking.png` })
+  await expect(sheet(page)).toBeVisible(); await expect(page.locator('.sweep')).toHaveCount(0)
+  await expect(page.getByRole('alert')).toHaveCount(0) // not two messages at once
   await sheet(page).getByRole('button', { name: 'Keep it' }).click()
-  await expect(page).toHaveURL(/view/)
-  expect((await readDb(page, pageId(page))).textOk).toBe('kept')
+  await expect(button(page, 'Next')).toBeEnabled(); await expect(page.getByRole('alert')).toContainText('No paper edges found')
 })
-test('a very slow phone: Next does not wait forever, and Scan with AI still checks the page', async ({ page }) => {
-  await gemini(page); await slowCheck(page, 9000)
+test('while it checks, corners can be moved, and they stay where they were put', async ({ page }) => {
+  await slowCheck(page, 2500)
+  await page.goto('/'); await upload(page, 'words')
+  await expect(checking(page)).toBeVisible()
+  const corner = page.getByRole('button', { name: /^Top left corner/ }), a = await corner.boundingBox()
+  await page.mouse.move(a.x + 22, a.y + 22); await page.mouse.down(); await page.mouse.move(a.x + 52, a.y + 62, { steps: 4 }); await page.mouse.up()
+  await expect(checking(page)).toBeVisible()
+  await button(page, 'Next').click({ timeout: 15000 }); await expect(page).toHaveURL(/view/)
+  const p = await readDb(page, pageId(page)); expect(p.textOk).toBe('found'); expect(p.corners[0].x).toBeGreaterThan(0.15)
+})
+test('scan again works while it checks', async ({ page }) => {
+  await slowCheck(page, 2500)
+  await page.goto('/'); await upload(page, 'words')
+  await expect(checking(page)).toBeVisible(); await button(page, 'Scan again').click()
+  await expect(page).toHaveURL(/camera/); await page.waitForTimeout(3000); await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+test('a very slow phone: Next opens after a while, and Scan with AI still checks the page', async ({ page }) => {
+  await gemini(page); await slowCheck(page, 12000)
   await page.goto('/'); await upload(page, 'wall')
-  await button(page, 'Next').click()
-  await expect(page).toHaveURL(/view/, { timeout: 8000 })
+  await expect(checking(page)).toBeVisible()
+  await button(page, 'Next').click({ timeout: 9000 })
+  await expect(page).toHaveURL(/view/)
   const { docId, textOk } = await readDb(page, pageId(page)); expect(textOk).toBeUndefined()
   await page.goto(`/#/ai/${docId}`); await button(page, 'Scan 1 page with AI').click()
   await expect(page.getByRole('heading', { name: 'No text found on page 1' })).toBeVisible({ timeout: 20000 })
@@ -91,7 +111,7 @@ test('leaving while it checks: no message on another screen', async ({ page }) =
   const errors = []; page.on('pageerror', (e) => errors.push(e.message))
   await slowCheck(page, 1500)
   await page.goto('/'); await upload(page, 'wall')
-  await button(page, 'Dismiss').click(); await button(page, 'Back').click(); await page.waitForTimeout(2500)
+  await button(page, 'Back').click(); await page.waitForTimeout(2500)
   await expect(page.getByRole('dialog')).toHaveCount(0); expect(errors).toEqual([])
 })
 test('a finger on a corner is not interrupted', async ({ page }) => {
@@ -135,6 +155,18 @@ test('a saved page: its corners can be changed without the message, and its text
   expect(await save(false)).toBe('found') // only another look
   expect(await save(true)).toBeUndefined()
   await button(page, 'Edit').click(); await button(page, 'Adjust corners').click()
-  await expect(page.getByRole('heading', { name: 'Adjust corners' })).toBeVisible(); await page.waitForTimeout(1500)
+  await expect(page.getByRole('heading', { name: 'Adjust corners' })).toBeVisible(); await expect(button(page, 'Next')).toBeEnabled({ timeout: 500 }); await page.waitForTimeout(1500)
   await expect(sheet(page)).toHaveCount(0)
+})
+test('a small paper far away, and a big one: the text is found on both', async ({ page }) => {
+  await page.goto('/')
+  const found = (size) => page.evaluate(async (size) => {
+    const { newCanvas } = await import('/src/cv.js'), { findText } = await import('/src/draft.js')
+    const c = newCanvas(2250, 3000), g = c.getContext('2d'); g.fillStyle = '#3b3a38'; g.fillRect(0, 0, 2250, 3000)
+    const w = 2250 * size, h = 3000 * size, x = (2250 - w) / 2, y = (3000 - h) / 2
+    g.fillStyle = '#eeedef'; g.fillRect(x, y, w, h); g.fillStyle = '#1a1a1a'; g.font = `${w / 26}px serif`
+    for (let i = 0; i < 14; i++) g.fillText('Some printed words that are on this paper', x + w * 0.1, y + h * (0.12 + i * 0.05))
+    return findText({ photo: c, corners: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(([a, b]) => ({ x: a / 2250, y: b / 3000 })) })
+  }, size)
+  for (const size of [0.35, 0.6, 0.98]) expect(await found(size), String(size)).toBe(true)
 })

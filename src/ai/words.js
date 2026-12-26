@@ -1,5 +1,5 @@
 // Looks for lines of letters, so a photo without any words does not use up a Gemini scan. It does not read them.
-import { readPhoto, rotate, shrink } from '../cv'
+import { put, readPhoto, rotate, shrink } from '../cv'
 
 // How many letters stand together in lines. Only their size and place count. 0 when most marks stand anywhere,
 // as in a pattern of leaves: a few of them always happen to stand in a line.
@@ -64,8 +64,9 @@ function onLine(row) {
 }
 
 // Rather one photo too many than a page with words stopped: only a page with no line of letters at all is "without words".
+// page = a picture file, or its pixels: { data, w, h }
 export async function hasWords(result) {
-  const page = await readPhoto(result, 1200)
+  const page = result instanceof Blob ? await readPhoto(result, 1200) : put(result)
   const letters = (max, turn = 0, light = false) => {
     const c = rotate(shrink(page, page.width, page.height, max), turn)
     return lettersIn(c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height), light)

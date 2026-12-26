@@ -147,6 +147,8 @@ for (const kind of ['text', 'line', 'small', 'faint', 'big', 'side', 'tilted', '
     await page.goto('/')
     const { ids } = await draw(page, kind)
     expect(await page.evaluate(async (id) => { const { db } = await import('/src/db.js'), { hasWords } = await import('/src/ai/builder.js'); return hasWords((await db.pages.get(id)).result) }, ids[0])).toBe(yes)
+    // The same page as a new photo, right after it was taken
+    expect(await page.evaluate(async (id) => { const { db } = await import('/src/db.js'), { findText } = await import('/src/draft.js'), { readPhoto } = await import('/src/cv.js'), p = await db.pages.get(id); return findText({ photo: await readPhoto(p.original), corners: p.corners }) }, ids[0])).toBe(yes)
   })
 }
 test('no text: it asks first, nothing is sent, and it can be scanned anyway', async ({ page }) => {

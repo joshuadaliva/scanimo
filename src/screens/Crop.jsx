@@ -10,7 +10,7 @@ import { saveError } from './Filters'
 const NAMES = ['Top left', 'Top right', 'Bottom right', 'Bottom left']
 const SIDES = ['Top', 'Right', 'Bottom', 'Left']
 const PAD = 26
-const PATIENCE = 3000 // ms that "Next" waits for the text check. After that the page is saved, and "Scan with AI" checks it.
+const PATIENCE = 5000 // ms that "Next" is locked for the text check at most. A page saved before that is checked by "Scan with AI".
 const clamp = (n) => Math.min(1, Math.max(0, n))
 
 export default function Crop() {
@@ -42,21 +42,25 @@ function Editor({ draft }) {
   const [drag, setDrag] = useState(null) // { point } while a finger is down
   const [note, setNote] = useState(!draft.found ? 'No paper edges found. Drag the corners to the page.' : draft.blurry ? 'This photo looks blurry. Scan again for clearer text.' : '')
   const [busy, setBusy] = useState(false)
-  const [blank, setBlank] = useState('') // no text on the photo. 'next' = the user already wants to go on
+  const [checking, setChecking] = useState(!draft.editing && !draft.textOk) // is there text on the photo?
+  const [blank, setBlank] = useState(false) // there is none
   const { photo } = draft
 
   const zoom = useZoom({ size: contain(photo.width, photo.height, PAD), pad: PAD, grab })
   const size = zoom.w > 0 ? { w: zoom.w, h: zoom.h } : null // the photo on screen, not zoomed
 
-  // Looks for text while the user checks the corners.
+  // The corners can be moved meanwhile, but "Next" waits, so the message never comes when the user is about to leave.
   useEffect(() => {
-    if (draft.editing || draft.textOk) return
+    if (!checking) return
     let off = false
+    const t = setTimeout(setChecking, PATIENCE, false)
     findText(draft).then((yes) => {
       if (yes) draft.textOk ||= 'found'
-      else if (!off) setBlank('ask')
+      if (off) return
+      setChecking(false)
+      setBlank(!yes)
     })
-    return () => { off = true }
+    return () => { off = true; clearTimeout(t) }
   }, [])
 
   useEffect(() => {
@@ -146,10 +150,6 @@ function Editor({ draft }) {
     keepCorners(draft, corners)
     if (draft.editing) return go('/filters')
     setBusy(true)
-    if (!draft.textOk && await Promise.race([findText(draft), new Promise((ok) => setTimeout(ok, PATIENCE, true))]) === false) {
-      setBusy(false)
-      return setBlank('next')
-    }
     try {
       const docId = await saveDraft(draft)
       const id = draft.pageId || (await pagesOf(docId)).at(-1).id
@@ -160,10 +160,9 @@ function Editor({ draft }) {
       setNote(saveError(e))
     }
   }
-  const keep = (on) => {
+  const keep = () => {
     draft.textOk = 'kept'
-    setBlank('')
-    if (on) next()
+    setBlank(false)
   }
   const retake = () => {
     const q = new URLSearchParams()
@@ -185,6 +184,7 @@ function Editor({ draft }) {
         {size && (
           <div {...zoom.content}>
             <canvas ref={view} className="absolute inset-0 size-full" />
+            {checking && <span aria-hidden="true" className="sweep pointer-events-none absolute -inset-x-3 inset-y-0 z-10"><span className="block h-1 rounded-full bg-[#7F95FF] shadow-[0_0_14px_4px_#2340e0]" /></span>}
             <svg aria-hidden="true" className="absolute inset-0 size-full overflow-visible">
               <path fillRule="evenodd" fill="rgba(5,8,15,.5)" d={`M0 0H${size.w}V${size.h}H0ZM${points.replaceAll(' ', 'L')}Z`} />
               <polygon points={points} fill="none" stroke="#7F95FF" strokeWidth="3" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
@@ -217,15 +217,15 @@ function Editor({ draft }) {
         </div>
         <div className="flex gap-2.5">
           {!draft.editing && <Button icon="camera" look="night" className="flex-1" disabled={busy} onClick={retake}>Scan again</Button>}
-          <Button look="white" className="flex-1" busy={busy} onClick={next}>Next</Button>
+          <Button look="white" className="flex-1" busy={busy || checking} onClick={next}>{checking ? 'Checking' : 'Next'}</Button>
         </div>
       </div>
-      <Notice onClose={() => setNote('')}>{note}</Notice>
+      <Notice onClose={() => setNote('')}>{!checking && !blank && note}</Notice>
       {blank && !drag && !busy && (
-        <Sheet title="No text found" onClose={() => keep(false)}>
+        <Sheet title="No text found" onClose={keep}>
           <p className="text-base leading-normal text-muted">This does not look like a page with words. You can scan again, or keep it as a photo.</p>
           <Button icon="camera" onClick={retake}>Scan again</Button>
-          <Button look="plain" onClick={() => keep(blank === 'next')}>Keep it</Button>
+          <Button look="plain" onClick={keep}>Keep it</Button>
         </Sheet>
       )}
     </div>

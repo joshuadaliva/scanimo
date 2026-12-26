@@ -52,6 +52,7 @@ function run(name, ...args) {
   })
 }
 
+export const warmBuilder = () => start() // so it is there when it is needed
 export const preparePage = (result) => run('prepare', result)
 // Is there any text on this page? When that cannot be found out, it counts as yes.
 export const hasWords = (result) => run('words', result).catch(() => true)
