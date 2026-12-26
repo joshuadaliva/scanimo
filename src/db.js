@@ -43,15 +43,17 @@ export async function savePage({ docId, pageId, folderId, ...page }) {
 }
 
 // Keeps the AI page next to the scan it was made from.
-export const saveAi = (pageId, ai, aiText) =>
+// edit = a change to an AI page. It is not saved over a newer AI page.
+export const saveAi = (pageId, ai, aiText, edit = false) =>
   db.transaction('rw', db.docs, db.pages, async () => {
     const page = await db.pages.get(pageId)
     if (!page) return // deleted while the AI was reading it
+    if (edit && page.ai?.made !== ai.made) return
     await db.pages.update(pageId, { ai, aiText })
     await touch(page.docId)
   })
 export const markChecked = (pageId, ai) =>
-  saveAi(pageId, { ...ai, checked: true, items: ai.items.map((t) => (t.unsure ? { ...t, unsure: [] } : t)) }, allText(ai.items))
+  saveAi(pageId, { ...ai, checked: true, items: ai.items.map((t) => (t.unsure ? { ...t, unsure: [] } : t)) }, allText(ai.items), true)
 
 // Changes to a scan. The date tells a backup which copy is newer.
 const touch = (docId, more) => db.docs.update(docId, { ...more, updatedAt: Date.now() })

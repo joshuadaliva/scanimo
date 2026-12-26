@@ -100,8 +100,11 @@ export function wordColors(texts) {
   const known = own.filter(Boolean)
   if (!known.length) return texts.map(() => null)
   // Black ink in a photo has a slight color too. It is the same for all words, so it does not count.
-  let cast = [0, 1, 2].map((c) => median(known.map((o) => o.v[c])))
-  if (size(cast) > 0.07 || known.length < 3) cast = [0, 0, 0]
+  // A tinted photo can make it quite blue. Words that were really printed in a color have more of it, or are lighter.
+  const few = known.length < 3, low = few && known.reduce((a, b) => (size(b.v) < size(a.v) ? b : a))
+  let cast = few ? low.v : [0, 1, 2].map((c) => median(known.map((o) => o.v[c])))
+  const dark = (few ? low.light : median(known.map((o) => o.light))) < 0.45
+  if (size(cast) > (dark ? 0.2 : 0.07)) cast = [0, 0, 0]
   const less = (v) => v.map((a, c) => a - cast[c])
   const noise = median(known.map((o) => size(less(o.v))))
   const least = limit(4 * noise, 0.048, 0.09)

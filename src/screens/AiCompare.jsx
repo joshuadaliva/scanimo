@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, markChecked, pagesOf } from '../db'
+import { useReading } from '../ai/job'
 import { PAPERS } from '../prefs'
 import AiPage, { useFonts } from '../components/AiPage'
 import { contain, useZoom } from '../zoom'
@@ -21,10 +22,13 @@ export default function AiCompare() {
   const { note, back } = useLocation().state || {}
   const [closed, setClosed] = useState(false)
   const ai = page?.ai
+  const reading = useReading()
 
   if (!data) return null
   if (data.page?.id === pageId && !ai) return <Navigate to={`/doc/${data.page.docId}`} replace />
   if (!page) return data.page ? null : <Navigate to="/" replace />
+
+  if (reading.has(pageId)) return <Navigate to={`/ai/${page.docId}/run`} replace />
 
   const unsure = ai.checked ? [] : ai.items.flatMap((t) => (t.unsure || []).map((word) => ({ word, id: t.id })))
   const n = data.all.findIndex((p) => p.id === pageId) + 1

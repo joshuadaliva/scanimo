@@ -1,7 +1,8 @@
 // Looks for lines of letters, so a photo without any words does not use up a Gemini scan. It does not read them.
 import { readPhoto, rotate, shrink } from '../cv'
 
-// How many letters stand together in lines. Only their size and place count.
+// How many letters stand together in lines. Only their size and place count. 0 when most marks stand anywhere,
+// as in a pattern of leaves: a few of them always happen to stand in a line.
 export function lettersIn({ data, width: W, height: H }, light = false) {
   const v = new Float32Array(W * H), sum = new Float64Array((W + 1) * (H + 1)) // sum adds up any block quickly
   const around = (x, y, r) => {
@@ -38,7 +39,7 @@ export function lettersIn({ data, width: W, height: H }, light = false) {
   // Marks next to each other, about the same height and standing on one straight line, are a line of text.
   marks.sort((a, b) => a.x0 - b.x0)
   const used = new Set()
-  let letters = 0
+  let letters = 0, longest = 0
   for (const first of marks) {
     if (used.has(first)) continue
     let end = first
@@ -49,9 +50,9 @@ export function lettersIn({ data, width: W, height: H }, light = false) {
       if (m.x0 - end.x1 > first.h * 2.5) { if (m.x0 - end.x1 > 150) break; continue }
       if (Math.abs(m.mid - end.mid) < end.h * 0.6 && m.h < end.h * 2.2 && end.h < m.h * 2.2) { used.add(m); end = m; row.push(m) }
     }
-    if (row.length >= 5 && end.x1 - first.x0 > first.h * 4 && onLine(row)) letters += row.length
+    if (row.length >= 5 && end.x1 - first.x0 > first.h * 4 && onLine(row)) { letters += row.length; longest = Math.max(longest, row.length) }
   }
-  return letters
+  return longest >= 12 || letters >= marks.length * 0.15 ? letters : 0
 }
 const middle = (list) => [...list].sort((a, b) => a - b)[list.length >> 1]
 function onLine(row) {

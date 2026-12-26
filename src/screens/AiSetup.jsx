@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, pagesOf } from '../db'
-import { addPages } from '../ai/job'
+import { addPages, useReading } from '../ai/job'
 import { hasWords } from '../ai/builder'
 import { PAPERS, getModel, getModels, getPaper, keyWorks, setModel } from '../prefs'
 import { BlobImage, Button, Icon, KeyNotice, OFF, Select, PaperPicker, TopBar } from '../components/ui'
@@ -36,13 +36,16 @@ export default function AiSetup() {
   const [busy, setBusy] = useState(false)
   const [blank, setBlank] = useState(null) // pages without text, to ask about
   const all = data?.pages || []
-  const fresh = all.filter((p) => !p.ai)
-  const chosen = only.length ? all.filter((p) => only.includes(p.id)) : fresh.length ? fresh : all
+  const reading = useReading() // these are on their way already
+  const free = all.filter((p) => !reading.has(p.id))
+  const fresh = free.filter((p) => !p.ai)
+  const chosen = only.length ? free.filter((p) => only.includes(p.id)) : fresh.length || free.length < all.length ? fresh : all
   useEffect(() => { chosen.forEach(check) }, [chosen.map((p) => p.id).join()])
   const here = useRef(false)
   useEffect(() => { here.current = true; return () => { here.current = false } }, [])
   if (!data) return null
   if (!data.doc || !all.length) return <Navigate to="/" replace />
+  if (!chosen.length) return <Navigate to={`/ai/${id}/run`} replace />
 
   const redo = chosen.some((p) => p.ai)
   const n = chosen.length

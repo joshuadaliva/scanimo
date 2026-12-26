@@ -3,6 +3,7 @@ import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, saveAi } from '../db'
 import { FONTS, allText, bounds, fold, parse, plain } from '../ai/layout'
+import { useReading } from '../ai/job'
 import { firstStop, headerStops, nearestStop, pageParts } from '../ai/parts'
 import { useZoom } from '../zoom'
 import AiPage, { useFonts } from '../components/AiPage'
@@ -16,9 +17,11 @@ const RANK = { text: 0, image: 1, line: 2, box: 3 }
 export default function AiEdit() {
   const pageId = Number(useParams().pageId)
   const page = useLiveQuery(async () => (await db.pages.get(pageId)) || null, [pageId])
+  const reading = useReading()
   if (page === undefined) return null
   if (!page?.ai) return <Navigate to={page ? `/doc/${page.docId}` : '/'} replace />
-  return <Editor key={pageId} page={page} />
+  if (reading.has(pageId)) return <Navigate to={`/ai/${page.docId}/run`} replace />
+  return <Editor key={`${pageId}-${page.ai.made}`} page={page} />
 }
 
 function Editor({ page }) {
@@ -51,7 +54,7 @@ function Editor({ page }) {
     if (!w) return
     clearTimeout(w.timer)
     waiting.current = null
-    try { await saveAi(page.id, { ...page.ai, items: w.now.items, ...withTop(w.now.top) }, allText(w.now.items)) } catch { setError('Your change could not be saved. This phone may be out of space.') }
+    try { await saveAi(page.id, { ...page.ai, items: w.now.items, ...withTop(w.now.top) }, allText(w.now.items), true) } catch { setError('Your change could not be saved. This phone may be out of space.') }
   }
   flushNow.current = flush
   // What the user saw here is what Word gets, also when a word or a logo is gone now.
