@@ -1,5 +1,5 @@
 // Pinch zoom for one area of the screen. Everything outside the area keeps its size.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 const MAX = 5
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
@@ -40,14 +40,15 @@ export function useZoom({ size, pad = 0, grab, onTap, twice = true }) {
     return { k: to, x: p.x - ((p.x - v.x) / v.k) * to, y: p.y - ((p.y - v.y) / v.k) * to }
   }
 
-  useEffect(() => {
+  // Before the first picture is shown, or the content would jump into its place
+  useLayoutEffect(() => {
     const measure = () => { if (area.current) setBox({ w: area.current.clientWidth, h: area.current.clientHeight }) }
     measure()
     const o = new ResizeObserver(measure)
     o.observe(area.current)
     return () => { o.disconnect(); cancelAnimationFrame(roll.current) }
   }, [])
-  useEffect(() => { apply(now.current) }, [box.w, box.h, w, h])
+  useLayoutEffect(() => { apply(now.current) }, [box.w, box.h, w, h])
 
   // Mouse wheel and laptop touchpad
   latest.current = (e) => {

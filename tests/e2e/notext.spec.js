@@ -170,3 +170,19 @@ test('a small paper far away, and a big one: the text is found on both', async (
   }, size)
   for (const size of [0.35, 0.6, 0.98]) expect(await found(size), String(size)).toBe(true)
 })
+test('the photo and its frame are in their place from the first moment', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate(() => {
+    window.seen = []
+    const look = () => {
+      const f = document.querySelector('polygon'), c = document.querySelector('canvas')
+      if (f && c) seen.push([Math.round(f.getBoundingClientRect().x), Math.round(f.getBoundingClientRect().y), c.width].join())
+      requestAnimationFrame(look)
+    }
+    look()
+  })
+  const slow = await page.context().newCDPSession(page); await slow.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+  await upload(page, 'words')
+  await expect(button(page, 'Next')).toBeEnabled({ timeout: 15000 }); await page.waitForTimeout(500)
+  expect(new Set(await page.evaluate(() => seen)).size).toBe(1)
+})
