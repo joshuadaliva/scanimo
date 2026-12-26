@@ -46,7 +46,7 @@ export async function photoOf(d) {
 export function setCorners(d, corners) {
   if (JSON.stringify(corners) === JSON.stringify(d.corners)) return
   d.erase = moveStrokes(d.erase, d.corners, corners)
-  Object.assign(d, { corners, flat: null, making: null, full: null, tiny: null, saved: null })
+  Object.assign(d, { corners, flat: null, making: null, full: null, tiny: null, saved: null, text: undefined })
 }
 
 export const shapeChanged = (d) =>

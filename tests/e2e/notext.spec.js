@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { readDb } from './helpers'
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
+const checking = (page) => button(page, 'Checking')
 const sheet = (page) => page.getByRole('dialog', { name: 'No text found' })
 // A photo as a file. words = a paper with text on a dark table, wall = a wall with a window, blur = the paper, not sharp
 const photo = async (page, kind) => ({ name: `${kind}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from(await page.evaluate(async (kind) => {
@@ -46,11 +47,79 @@ test('keep it: the page is saved, and Scan with AI does not ask again', async ({
   await page.goto(`/#/ai/${docId}`); await button(page, 'Scan 1 page with AI').click()
   await expect.poll(() => log.length).toBe(1)
 })
-test('closing the message keeps the photo too', async ({ page }) => {
-  await page.goto('/'); await upload(page, 'wall')
-  await sheet(page).getByRole('button', { name: 'Close' }).click()
-  await page.waitForTimeout(500); await expect(sheet(page)).toHaveCount(0)
-  await button(page, 'Next').click(); await expect(page).toHaveURL(/view/)
+// A big empty paper, and a page with words under it. The edges are found on the big one.
+const twoPapers = async (page) => page.locator('input[type=file]').first().setInputFiles({ name: 'two.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(await page.evaluate(() => {
+  const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = 1800; c.height = 2400
+  g.fillStyle = '#33302e'; g.fillRect(0, 0, 1800, 2400); g.fillStyle = '#f3f1ec'; g.fillRect(180, 120, 1440, 1130); g.fillStyle = '#eceae6'; g.fillRect(300, 1390, 1200, 900)
+  g.fillStyle = '#1b1b1b'; g.font = '46px serif'; for (let i = 0; i < 11; i++) g.fillText('These are the words of the page to be scanned today', 370, 1490 + i * 70)
+  return c.toDataURL('image/jpeg', 0.92).split(',')[1]
+}), 'base64') })
+const pagesSaved = (page) => page.evaluate(async () => (await import('/src/db.js')).db.pages.count())
+const close = {
+  X: (page) => sheet(page).getByRole('button', { name: 'Close' }).click(),
+  'a tap outside': (page) => page.mouse.click(180, 60),
+  'the Back button of the phone': (page) => page.keyboard.press('Escape'), // the same close request
+}
+for (const [name, shut] of Object.entries(close)) test(`${name} only closes the message: Next asks again, every time`, async ({ page }) => {
+  await page.goto('/'); await upload(page, 'wall'); await expect(sheet(page)).toBeVisible()
+  for (let i = 0; i < 3; i++) {
+    await shut(page); await expect(sheet(page)).toHaveCount(0); await page.waitForTimeout(300); await expect(sheet(page)).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Adjust corners' })).toBeVisible()
+    await button(page, 'Next').click(); await expect(sheet(page)).toBeVisible()
+  }
+  await expect(page).toHaveURL(/crop/); expect(await pagesSaved(page)).toBe(0)
+})
+test('Keep it after Next saves the page right away, once, and Scan with AI does not ask again', async ({ page }) => {
+  const log = await gemini(page)
+  await page.goto('/'); await upload(page, 'wall'); await close.X(page)
+  await button(page, 'Next').click(); await sheet(page).getByRole('button', { name: 'Keep it' }).click()
+  await expect(page).toHaveURL(/view/); expect(await pagesSaved(page)).toBe(1)
+  const { docId, textOk } = await readDb(page, pageId(page)); expect(textOk).toBe('kept')
+  await page.goto(`/#/ai/${docId}`); await button(page, 'Scan 1 page with AI').click()
+  await expect.poll(() => log.length).toBe(1)
+})
+test('scan again from the message after Next', async ({ page }) => {
+  await page.goto('/'); await upload(page, 'wall'); await close.X(page)
+  await button(page, 'Next').click(); await sheet(page).getByRole('button', { name: 'Scan again' }).click()
+  await expect(page).toHaveURL(/camera/); expect(await pagesSaved(page)).toBe(0)
+})
+test('X, then the corners on the page with words: Next finds them and goes on', async ({ page }) => {
+  await page.goto('/'); await twoPapers(page); await expect(sheet(page)).toBeVisible(); await close.X(page)
+  await button(page, 'Whole photo').click(); await button(page, 'Next').click()
+  await expect(page).toHaveURL(/view/); await expect(sheet(page)).toHaveCount(0)
+  expect((await readDb(page, pageId(page))).textOk).toBe('found')
+})
+test('X, then the corners somewhere else without words: Next still asks', async ({ page }) => {
+  await page.goto('/'); await twoPapers(page); await expect(sheet(page)).toBeVisible(); await close.X(page)
+  const a = await page.getByRole('button', { name: /^Top left corner/ }).boundingBox()
+  await page.mouse.move(a.x + 22, a.y + 22); await page.mouse.down(); await page.mouse.move(a.x + 72, a.y + 62, { steps: 4 }); await page.mouse.up()
+  await button(page, 'Next').click(); await expect(sheet(page)).toBeVisible(); expect(await pagesSaved(page)).toBe(0)
+})
+test.describe('Next checks the new corners slowly', () => {
+  // The first answer is quick, the ones after it take a while.
+  const start = async (page, ms) => {
+    await page.addInitScript((ms) => {
+      const W = Worker; window.Worker = class extends W { postMessage(m, ...r) { if (window.lazy && m.op === 'warp') setTimeout(() => super.postMessage(m, ...r), ms); else super.postMessage(m, ...r) } }
+    }, ms)
+    await page.goto('/'); await twoPapers(page); await expect(sheet(page)).toBeVisible(); await close.X(page)
+    await page.evaluate(() => { window.lazy = true })
+    await button(page, 'Whole photo').click(); await button(page, 'Next').click(); await expect(checking(page)).toBeDisabled()
+  }
+  test('it says Checking, and corners moved meanwhile are not lost', async ({ page }) => {
+    await start(page, 1500)
+    await button(page, 'Find edges').click()
+    await expect(button(page, 'Next')).toBeEnabled({ timeout: 8000 }); await expect(page).toHaveURL(/crop/); expect(await pagesSaved(page)).toBe(0)
+    await button(page, 'Next').click(); await expect(sheet(page)).toBeVisible({ timeout: 8000 }) // the empty paper again
+  })
+  test('leaving meanwhile saves nothing', async ({ page }) => {
+    const errors = []; page.on('pageerror', (e) => errors.push(e.message))
+    await start(page, 1500); await button(page, 'Back').click(); await page.waitForTimeout(3000)
+    await expect(page).not.toHaveURL(/crop|view/); expect(await pagesSaved(page)).toBe(0); expect(errors).toEqual([])
+  })
+  test('it takes too long: the page is saved, and not marked as checked', async ({ page }) => {
+    await start(page, 6500); await expect(page).toHaveURL(/view/, { timeout: 25000 })
+    expect((await readDb(page, pageId(page))).textOk).toBeUndefined()
+  })
 })
 test('a paper with text: no message, and it is remembered', async ({ page }) => {
   await page.goto('/'); await upload(page, 'words')
@@ -63,7 +132,6 @@ test('an empty paper counts as no text', async ({ page }) => {
   await page.goto('/'); await upload(page, 'empty')
   await expect(sheet(page)).toBeVisible()
 })
-const checking = (page) => button(page, 'Checking')
 test('while it checks, Next is locked, and there is no other message', async ({ page }) => {
   await slowCheck(page, 2000)
   await page.goto('/'); await upload(page, 'wall')
