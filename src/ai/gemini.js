@@ -121,8 +121,10 @@ const SCHEMA = {
         required: ['box_2d', 'kind'],
       },
     },
+    header_end: { type: 'integer', description: 'y, or 0 for no header' },
+    footer_start: { type: 'integer', description: 'y, or 1000 for no footer' },
   },
-  required: ['texts', 'tables', 'lines', 'boxes', 'images'],
+  required: ['texts', 'tables', 'lines', 'boxes', 'images', 'header_end', 'footer_start'],
 }
 
 const PROMPT = `You copy a scanned paper so it can be rebuilt as closely as possible to the original, with editable text in the same places.
@@ -219,6 +221,14 @@ images: logos, signatures, stamps, photos, drawings and handwriting.
 - Do not copy handwriting or the words inside logos, signatures, stamps and seals into texts, except checkbox ticks as described above.
 - Preserve these elements as images so their original visual appearance can be retained.
 - Do not classify ordinary table borders, lines or rectangular frames as images.
+
+header_end and footer_start: the parts that would be printed on every page of the document.
+- The header is the letterhead at the very top: logos, the names of the office, school or company, its address lines, and a line right below them.
+- The title of the document, its date, names, amounts and tables are never part of the header.
+- header_end = the y just below the header, above whatever comes next. Use 0 when there is no header.
+- The footer is at the very bottom: page numbers, form numbers, addresses and similar small print. Signatures and names of people who sign are never part of it.
+- footer_start = the y just above the footer. Use 1000 when there is no footer.
+- Still list everything in the header and footer in texts, lines and images as usual.
 
 Ignore shadows, folds, stains, glare and anything behind the paper.
 

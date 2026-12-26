@@ -110,7 +110,8 @@ export function fitTables(texts, tables, widest) {
         }
         const room = t.align === 'right' ? t.x + t.w - c.x - PAD_X : t.align === 'center' ? 2 * Math.min(t.x + t.w / 2 - c.x, c.r - t.x - t.w / 2) - 2 * PAD_X : c.r - PAD_X - t.x
         const k = room / (widest(t) * t.size)
-        if (k < 1 && k >= SMALLEST) t.size *= k
+        // Much too wide: smaller letters, but never out of the cell.
+        if (k < 1 && room > 0) { t.size *= k; if (k < SMALLEST) t.lh = Math.min(t.lh, t.size * 1.4) }
         if (t.align === 'justify') t.w = Math.min(t.w, c.r - PAD_X - t.x)
       }
     }

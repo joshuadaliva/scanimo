@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { darker, penLevel, sameWipe, whiten } from '../../src/ai/paper'
+import { darker, paperTint, penLevel, sameWipe, whiten } from '../../src/ai/paper'
 import { dice } from './worker'
 
 const W = 420, H = 300
@@ -74,4 +74,27 @@ test('only a light pen gets a darker copy, and wiped parts are wiped in the real
   sameWipe(img.data, before, copy.data)
   expect(px(img, 50, 10)).toEqual([255, 255, 255])
   expect(px(img, 150, 10)).toEqual([190, 190, 200])
+})
+
+// Paper with a purple shadow, as in a photo, and a seal in the middle
+const purple = (x, y) => { const k = Math.min(1, Math.max(0, (x - 170) / 60)) * (0.8 + 0.2 * Math.sin(y / 30)); return [255 - 18 * k, 255 - 26 * k, 255 - 16 * k] }
+const seal = (fill) => (x, y) => { const r = Math.hypot(x - 210, y - 150); return r < 55 ? fill : r < 60 ? [70, 90, 40] : purple(x, y) }
+const inSeal = (x, y) => x > 135 && x < 285 && y > 75 && y < 225
+const cutSeal = (img) => { const w = 150, h = 150, data = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) data.set(img.data.subarray(((y + 75) * W + 135) * 4, ((y + 75) * W + 285) * 4), y * w * 4); return { data, width: w, height: h, pageW: 1200 } }
+test('a purple shadow around a logo goes white, the logo keeps its color', () => {
+  for (const fill of [[240, 222, 180], [60, 130, 190], [235, 214, 238]]) {
+    const img = sheet(seal(fill)), tint = paperTint(img, inSeal), logo = cutSeal(img)
+    expect(tint).toBeTruthy()
+    whiten(logo, false, tint)
+    let worst = 255
+    for (let y = 0; y < 150; y++) for (let x = 0; x < 150; x++) if (Math.hypot(x - 75, y - 75) > 64) worst = Math.min(worst, ...logo.data.slice((y * 150 + x) * 4, (y * 150 + x) * 4 + 3))
+    expect(worst).toBe(255)
+    const mid = [...logo.data.slice((75 * 150 + 75) * 4, (75 * 150 + 75) * 4 + 3)]
+    mid.forEach((v, k) => expect(Math.abs(v - fill[k])).toBeLessThan(fill[2] === 238 ? 28 : 3))
+  }
+})
+test('white paper, gray wrinkles and words have no tint', () => {
+  expect(paperTint(sheet(), inSeal)).toBe(null)
+  expect(paperTint(sheet((x, y) => Array(3).fill(smudge(x, y))), inSeal)).toBe(null)
+  expect(paperTint(sheet((x) => (x % 9 < 4 ? [190, 30, 30] : [255, 255, 255])), inSeal)).toBe(null)
 })

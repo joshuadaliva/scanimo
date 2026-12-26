@@ -1,12 +1,13 @@
 // Turns Gemini's answer into a page at the chosen paper size.
 import { applyFilter, newCanvas, readPhoto, toBlob } from '../cv'
 import { PAPERS } from '../prefs'
-import { FONTS, lineWidths, loadFonts, plain } from './layout'
+import { FONTS, lineWidths, loadFonts, measure, plain } from './layout'
 import { AiError } from './gemini'
+import { areaColor, linesIn, paperColor, readInk, splitLike, vivid, wordColors } from './color'
 import { cleanInk, cleanLogo } from './ink'
 import { measureIndent } from './indent'
 import { logoWords } from './logo'
-import { darker, penLevel, sameWipe, whiten } from './paper'
+import { darker, paperTint, penLevel, sameWipe, whiten } from './paper'
 import { tracePen } from './pen'
 import { splitRows } from './split'
 import { clearEdges, fitTables } from './fit'
@@ -21,6 +22,7 @@ const ink = (c) => {
   const rgb = [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16))
   return Math.max(...rgb) < 85 && Math.max(...rgb) - Math.min(...rgb) < 28 ? '#000000' : v
 }
+const isGray = (c) => { const rgb = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)); return Math.max(...rgb) - Math.min(...rgb) < 28 }
 const notWhite = (c) => {
   const v = hex(c, null)
   return v && [1, 3, 5].some((i) => parseInt(v.slice(i, i + 2), 16) < 246) ? v : null
@@ -168,9 +170,20 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
     // Very short text ("1.", "No") is too narrow to trust its width alone.
     let s = chars >= 5 ? byWidth : Math.min(byWidth, byHeight * 1.25)
     s = Math.min(s, byHeight * 1.5)
-    if (lines === 1) s = Math.max(s, byHeight * 0.6)
+    if (lines === 1) s = Math.max(s, chars >= 5 ? Math.min(byHeight * 0.6, byWidth * 1.3) : byHeight * 0.6)
     return Math.min(120, Math.max(4, s))
   }
+  const seen = await scanned()
+  // The part of the scan behind a place on the new page. inset = how much of each side is left out.
+  const look = (r, inset = 0) => {
+    const k = seen.width / map.w, v = seen.height / map.h
+    const x = Math.max(0, Math.round((r.x - map.x + r.w * inset) * k)), y = Math.max(0, Math.round((r.y - map.y + r.h * inset) * v))
+    const w = Math.min(seen.width - x, Math.round(r.w * (1 - 2 * inset) * k)), h = Math.min(seen.height - y, Math.round(r.h * (1 - 2 * inset) * v))
+    return w < 4 || h < 4 ? null : { img: seen.getContext('2d', { willReadFrequently: true }).getImageData(x, y, w, h), x, y, k, v }
+  }
+  for (const t of texts) splitTall(t, look)
+  matchColors({ texts, under, grids, tables, reply, rect, look, scan: seen, id })
+
   const inGrid = ({ box }) => grids.some((g) => (g.border === 'all' || g.border === 'rows') && g.cells.some((c) => box.x + box.w / 2 > c.x && box.x + box.w / 2 < c.r && box.y + box.h / 2 > c.y && box.y + box.h / 2 < c.b))
   for (const t of texts) {
     t.size = sizeOf(t)
@@ -322,14 +335,15 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
       const cut = newCanvas(sw, sh)
       cut.getContext('2d').drawImage(m.kind === 'photo' ? scan : whitePaper, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height, sw, sh, 0, 0, cut.width, cut.height)
       if (m.kind === 'stamp') cleanCut(cut, printed(scan, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height), m.kind, scan)
-      if (m.kind === 'logo') cleanPaper(cut, scan)
+      if (m.kind === 'logo') cleanPaper(cut, scan, false, tintAround(whitePaper, { x: (at[1] / 1000) * scan.width, y: (at[0] / 1000) * scan.height, w: sw, h: sh }))
       if (['logo', 'drawing'].includes(m.kind)) trimCut(cut, (at[1] / 1000) * scan.width, (at[0] / 1000) * scan.height, b, scan)
       const words = logos.get(m)?.texts.map((t) => plain(clean(t.text)).replace(/\s+/g, ' ')).join(' ')
       pictures.push({ id: id(), type: 'image', kind: m.kind, ...r, blob: await toBlob(cut, 0.92), ...(words && { words }) })
     }
   }
 
-  return { paper, W, H, map, model, checked: false, tables, items: [...under, ...pictures, ...rules, ...texts.filter((t) => ![...inPicture].some((s) => made.get(s) === t))] }
+  const parts = { top: Number(reply.header_end) > 0 ? py(reply.header_end) : 0, bottom: Number(reply.footer_start) > 0 && Number(reply.footer_start) < 1000 ? py(reply.footer_start) : H }
+  return { paper, W, H, map, model, checked: false, parts, tables, items: [...under, ...pictures, ...rules, ...texts.filter((t) => ![...inPicture].some((s) => made.get(s) === t))] }
 }
 
 function cleanCut(canvas, areas, kind, page) {
@@ -339,10 +353,74 @@ function cleanCut(canvas, areas, kind, page) {
   if (cleanInk({ data, width, height, pageW: page.width, pageH: page.height }, here, kind) !== 'none') g.putImageData(new ImageData(data, width, height), 0, 0)
 }
 
-function cleanPaper(canvas, page, faint) {
+// One line of words in a box that is too high for it: the AI put printed lines together. The scan shows how many there are.
+function splitTall(t, look) {
+  if (/\n/.test(t.text)) return
+  const words = t.text.trim().split(/\s+/)
+  const wide = lineWidths(t)[0]
+  if (!wide || t.box.h < 1.5 * Math.min((t.box.w / wide) * 0.9, 40)) return
+  const at = look(t.box)
+  if (!at) return
+  const lines = linesIn(at.img)
+  if (lines.length > 1 && lines.length < 5 && words.length >= lines.length && words.length <= 24) t.text = splitLike(words, lines, (s) => measure(plain(s), t.font, t.bold, t.italic)).join('\n')
+  // The box was as high as its cell, the words are not.
+  else if (lines.length === 1 && lines[0].y1 - lines[0].y0 > 5) { const l = lines[0]; t.box = { x: t.box.x + l.x0 / at.k, w: (l.x1 - l.x0 + 1) / at.k, y: t.box.y + l.y0 / at.v, h: (l.y1 - l.y0 + 1) / at.v } }
+}
+
+// Takes the colors of words and cells from the scan. The AI only guesses them.
+function matchColors({ texts, under, grids, tables, reply, rect, look, scan, id }) {
+  const pens = (reply.images || []).filter((m) => ['signature', 'handwriting', 'stamp'].includes(m.kind)).map((m) => rect(m.box_2d)).filter(Boolean)
+  const read = texts.map((t) => {
+    if (t.color === '#ffffff') return { parts: null }
+    const at = look(t.box)
+    if (!at) return { parts: null }
+    const px = (r) => ({ x0: (r.x - t.box.x) * at.k, x1: (r.x + r.w - t.box.x) * at.k, y0: (r.y - t.box.y) * at.v, y1: (r.y + r.h - t.box.y) * at.v })
+    return { parts: readInk(at.img, pens.map(px).filter((a) => a.x1 > 0 && a.y1 > 0 && a.x0 < at.img.width && a.y0 < at.img.height)) }
+  })
+  wordColors(read).forEach((c, i) => {
+    if (c) texts[i].color = c
+    else if (c === '' && !isGray(texts[i].color)) texts[i].color = '#000000'
+  })
+
+  const small = newCanvas(Math.min(400, scan.width), Math.min(560, scan.height))
+  const g = small.getContext('2d', { willReadFrequently: true })
+  g.drawImage(scan, 0, 0, small.width, small.height)
+  const paper = paperColor(g.getImageData(0, 0, small.width, small.height))
+  for (let i = under.length - 1; i >= 0; i--) {
+    const b = under[i], at = b.fill && look(b, 0.1)
+    if (!at) continue
+    const real = areaColor(at.img, paper)
+    if (real) b.fill = real.color
+    else if (!isGray(b.fill)) { b.fill = null; if (!b.stroke) under.splice(i, 1) }
+  }
+  // Colored cells that the AI did not mention
+  const pictures = (reply.images || []).map((m) => rect(m.box_2d)).filter(Boolean)
+  grids.forEach((grid, n) => {
+    for (const c of grid.cells) {
+      const r = { x: c.x, y: c.y, w: c.r - c.x, h: c.b - c.y }, mx = c.x + r.w / 2, my = c.y + r.h / 2
+      if (r.w < 8 || r.h < 6 || under.some((b) => b.fill && mx > b.x && mx < b.x + b.w && my > b.y && my < b.y + b.h)) continue
+      if (pictures.some((p) => p.x < c.r && p.x + p.w > c.x && p.y < c.b && p.y + p.h > c.y)) continue
+      const at = look(r, 0.12), real = at && areaColor(at.img, paper)
+      if (real?.clear) under.push({ id: id(), type: 'box', ...r, fill: real.color, stroke: null, table: tables[n].id, at: `${c.row},${c.col}` })
+    }
+  })
+}
+
+// The color a photo left on the empty paper around a logo
+function tintAround(page, box) {
+  const m = Math.max(12, page.width * 0.03)
+  const x = Math.max(0, Math.floor(box.x - m)), y = Math.max(0, Math.floor(box.y - m))
+  const w = Math.min(page.width, Math.ceil(box.x + box.w + m)) - x, h = Math.min(page.height, Math.ceil(box.y + box.h + m)) - y
+  const { data } = page.getContext('2d', { willReadFrequently: true }).getImageData(x, y, w, h)
+  return paperTint({ data, width: w, height: h, pageW: page.width }, (a, b) => a + x > box.x && a + x < box.x + box.w && b + y > box.y && b + y < box.y + box.h)
+}
+
+// tint: this is a logo, and what paperTint found around it. Its colors get a bit stronger.
+function cleanPaper(canvas, page, faint, tint) {
   const g = canvas.getContext('2d', { willReadFrequently: true })
   const img = g.getImageData(0, 0, canvas.width, canvas.height)
-  whiten({ data: img.data, width: img.width, height: img.height, pageW: page.width }, faint)
+  whiten({ data: img.data, width: img.width, height: img.height, pageW: page.width }, faint, tint)
+  if (tint !== undefined) vivid(img)
   g.putImageData(img, 0, 0)
 }
 

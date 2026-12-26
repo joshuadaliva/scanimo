@@ -5,6 +5,7 @@ import { cancel, retry, skipFailed, summary, useJob } from '../ai/job'
 import { skipNote } from '../ai/skipped'
 import { db } from '../db'
 import { PAPERS, getModel, getModels, setModel } from '../prefs'
+import PaperStack from '../components/PaperStack'
 import { BlobImage, Button, Icon, Select, Spinner, TopBar } from '../components/ui'
 
 const STEPS = ['prep', 'read', 'build']
@@ -17,6 +18,7 @@ export default function AiRun() {
   const go = useNavigate()
   const job = useJob()
   const [model, pickModel] = useState(getModel)
+  const [play, setPlay] = useState(false)
   const leaving = useRef(false) // already on the way to another screen
   const { items } = job
   const s = summary(job)
@@ -25,12 +27,12 @@ export default function AiRun() {
 
   const end = () => { leaving.current = true; cancel() }
   useEffect(() => {
-    if (!s.finished) return
+    if (!s.finished || play) return // a game is not interrupted
     const first = s.done[0]
     const note = skipNote(items)
     end()
     go(first ? `/compare/${first.id}` : `/doc/${id}`, { replace: true, state: { note } })
-  }, [s.finished])
+  }, [s.finished, play])
 
   if (!items.length) return leaving.current ? null : <Navigate to={`/doc/${id}`} replace />
 
@@ -42,18 +44,23 @@ export default function AiRun() {
   const error = s.failed[0]?.error
   const left = [...s.failed, ...s.open].map((i) => i.id)
   const ready = s.total - s.open.length - s.failed.length
+  const playButton = !stuck && !s.finished && (
+    <button type="button" onClick={() => setPlay(true)} className="flex h-12 shrink-0 items-center gap-2.5 self-center rounded-2xl bg-tint px-5.5 text-[15px] font-bold text-accent"><Icon name="play" size={18} />Play while you wait</button>
+  )
+  if (play) return <Game s={s} one={one} stuck={stuck} onBack={() => setPlay(false)} />
 
   return (
     <div className="flex h-dvh flex-col">
       <TopBar title="Scan with AI" onBack={leave} />
       {one ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-5">
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-5">
           {page && (
-            <div className="relative h-full max-w-full shadow-[0_8px_28px_rgba(18,25,43,0.14)]" style={{ aspectRatio: `${page.w} / ${page.h}` }}>
+            <div className="relative min-h-0 max-w-full flex-1 shadow-[0_8px_28px_rgba(18,25,43,0.14)]" style={{ aspectRatio: `${page.w} / ${page.h}` }}>
               <BlobImage blob={page.result} alt="" className="size-full object-contain" />
               {one.status === 'read' && <span aria-hidden="true" className="beam absolute -inset-x-3 top-0 h-1 rounded-full bg-pen" />}
             </div>
           )}
+          {playButton}
         </div>
       ) : (
         <main className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col gap-3.5 px-5 pt-3">
@@ -70,6 +77,7 @@ export default function AiRun() {
               </li>
             ))}
           </ul>
+          {playButton && <div className="flex shrink-0 justify-center pb-4">{playButton}</div>}
         </main>
       )}
       <div className="safe-bottom shrink-0 rounded-t-[28px] bg-surface px-5 pt-5">
@@ -111,6 +119,34 @@ export default function AiRun() {
               </div>
             </>
           )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// The game, with the progress of the scan below it. When the pages are ready, the user decides when to go on.
+function Game({ s, one, stuck, onBack }) {
+  const done = s.finished || stuck
+  const [armed, setArmed] = useState(false) // a tap that was meant for the game must not press the new button
+  useEffect(() => {
+    if (!done) return setArmed(false)
+    const t = setTimeout(() => setArmed(true), 600)
+    return () => clearTimeout(t)
+  }, [done])
+  const n = one ? one.n : 0
+  const count = s.done.length
+  const text = stuck ? (s.failed.length === 1 ? `Page ${s.failed[0].n} was not finished` : `${s.failed.length} pages were not finished`)
+    : s.finished ? (!count ? 'No text was found' : count === 1 ? `Page ${s.done[0].n} is ready` : `${count} pages are ready`)
+      : !one ? `${s.total - s.open.length - s.failed.length} of ${s.total} pages ready` : { wait: `Page ${n} is waiting`, prep: `Getting page ${n} ready`, read: `Gemini is reading page ${n}`, build: `Building page ${n}` }[one.status]
+  return (
+    <div className="flex h-dvh flex-col">
+      <TopBar title="Paper Stack" onBack={onBack} />
+      <PaperStack />
+      <div className="safe-bottom shrink-0 rounded-t-[28px] bg-surface px-5 pt-5">
+        <div className="mx-auto flex max-w-xl flex-col gap-4">
+          <p role="status" className={`flex items-center gap-3 font-bold ${done ? 'text-base' : 'text-[15px]'}`}>{stuck || (s.finished && !count) ? <Icon name="alert" size={26} className="text-danger" /> : done ? <Tick /> : <Spinner size={26} />}{text}</p>
+          {done && <Button disabled={!armed} onClick={onBack}>{stuck ? 'See why' : !count ? 'Go back' : count === 1 ? 'Check page' : 'Check pages'}</Button>}
         </div>
       </div>
     </div>
