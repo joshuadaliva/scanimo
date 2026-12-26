@@ -19,7 +19,8 @@ export const nextName = async (style = namePref.get()) =>
   scanName({ prefix: getPrefix(), style }, await db.docs.orderBy('name').keys())
 
 // Adds a page, or replaces one when pageId is given. Makes the document if there is none yet.
-export async function savePage({ docId, pageId, folderId, ...page }) {
+// left = tells if the camera was closed before this photo was saved.
+export async function savePage({ docId, pageId, folderId, left, ...page }) {
   const id = await db.transaction('rw', db.docs, db.pages, async () => {
     const now = Date.now()
     if (pageId) {
@@ -30,7 +31,9 @@ export async function savePage({ docId, pageId, folderId, ...page }) {
         return old.docId
       }
     }
-    if (!docId || !(await db.docs.get(docId))) {
+    const doc = docId && (await db.docs.get(docId))
+    if (docId && !doc && left?.()) return docId // the scan was deleted meanwhile: do not bring it back
+    if (!doc) {
       docId = await db.docs.add({ name: await nextName(), folderId: folderId || 0, createdAt: now, updatedAt: now })
     }
     const last = (await pagesOf(docId)).at(-1)

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { makeScan, openScan, readDb } from './helpers'
+import { makeScan, openOptions, openScan, readDb } from './helpers'
 
 const swipe = async (page, dx) => {
   await page.mouse.move(180, 330); await page.mouse.down()
@@ -105,4 +105,128 @@ test('edit from the viewer comes back to the same page', async ({ page }) => {
   await page.getByRole('button', { name: 'Done' }).click()
   await expect(title(page)).toHaveText('Page 2 of 2')
   expect((await readDb(page, ids[1])).filter).toBe('gray')
+})
+
+const back = (page, name) => page.getByRole('button', { name: `Back to ${name}`, exact: true })
+test('every back button has the name of the screen it opens', async ({ page }) => {
+  const { docId, ids } = await makeScan(page, 1, { ai: [1] })
+  await openScan(page, docId)
+  await page.getByRole('button', { name: 'Open page 1' }).click()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(title(page)).toHaveText('Edit page 1')
+  await page.getByRole('button', { name: 'Adjust corners' }).click()
+  await back(page, 'Edit').click()
+  await page.getByRole('button', { name: 'Erase marks' }).click()
+  await back(page, 'Edit').click()
+  await back(page, 'Page').click()
+  await page.getByRole('button', { name: 'Check AI' }).click()
+  await back(page, 'Page').click()
+  await expect(page).toHaveURL(new RegExp(`/view/${ids[0]}$`))
+  await back(page, 'Pages').click()
+  await back(page, 'Home').click()
+  await expect(title(page)).toHaveText('My scans')
+})
+test('the options of a scan: its name, and Scan with AI only with a key', async ({ page }) => {
+  const { docId } = await makeScan(page, 1)
+  await openScan(page, docId)
+  await openOptions(page)
+  const list = page.getByRole('dialog', { name: 'Scan options' })
+  await expect(list).toContainText(/Scan \d{4}-\d\d-\d\d/)
+  await expect(list.getByRole('button', { name: 'Scan with AI' })).toBeDisabled()
+  await page.mouse.click(40, 500) // outside
+  await expect(list).toHaveCount(0)
+  await openOptions(page)
+  await list.getByRole('button', { name: 'Rename' }).click()
+  await page.getByRole('textbox', { name: 'Name' }).fill('Bill')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await openOptions(page)
+  await expect(list).toContainText('Bill')
+  await list.getByRole('button', { name: 'Add a Gemini key first' }).click()
+  await expect(page).toHaveURL(/settings/)
+})
+for (const [name, shake] of [['steady', 0], ['shaky', 18]]) test(`holding a page selects it while it is held: ${name}`, async ({ page }) => {
+  const { docId } = await makeScan(page, 3)
+  await openScan(page, docId)
+  const card = page.getByRole('button', { name: /page 2$/ }), b = await card.boundingBox()
+  const cdp = await page.context().newCDPSession(page), finger = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: b.y + 60 }] })
+  await finger('touchStart', b.x + 60)
+  await page.waitForTimeout(450)
+  for (let x = 6; x <= shake; x += 6) await finger('touchMove', b.x + 60 + x)
+  await expect(card).toHaveAttribute('aria-pressed', 'true')
+  await finger('touchEnd')
+  await expect(page.getByText('1 selected')).toBeVisible()
+  expect((await card.boundingBox()).y).toBeCloseTo(b.y, 0) // nothing jumped
+  await expect(page.getByRole('navigation')).toHaveCount(0)
+})
+
+// A camera that always sees one paper on a dark table.
+const fakeCamera = (page) => page.addInitScript(() => {
+  navigator.mediaDevices.getUserMedia = async () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 720, height: 1280 }), g = c.getContext('2d')
+    const draw = () => { g.fillStyle = '#33302c'; g.fillRect(0, 0, 720, 1280); g.fillStyle = '#eeeeee'; g.fillRect(90, 200, 540, 800); g.fillStyle = '#111'; g.font = '26px serif'; for (let i = 0; i < 14; i++) g.fillText('Some printed words on the paper', 130, 290 + i * 45) }
+    draw(); setInterval(draw, 60)
+    return c.captureStream(15)
+  }
+})
+const shootMany = async (page, n) => {
+  await page.getByRole('button', { name: 'Auto-capture on' }).click()
+  await page.getByRole('button', { name: 'Many pages' }).click()
+  await expect(page.getByText('Page found')).toBeVisible({ timeout: 25000 })
+  for (let i = 0; i < n; i++) { await page.getByRole('button', { name: 'Take the scan' }).click(); await page.waitForTimeout(620) }
+}
+const countPages = (page) => page.evaluate(async () => { const { db } = await import('/src/db.js'); return [await db.docs.count(), await db.pages.count()] })
+
+test('one tap on the corner of the camera opens the scan while pages are still being saved', async ({ page }) => {
+  await fakeCamera(page)
+  await page.goto('/#/camera')
+  await shootMany(page, 3)
+  await page.getByRole('button', { name: /^Done, open/ }).click()
+  await expect(page).toHaveURL(/#\/doc\/\d+$/, { timeout: 25000 })
+  await expect.poll(() => countPages(page), { timeout: 25000 }).toEqual([1, 3])
+  await expect(page.getByRole('button', { name: /^Open page/ })).toHaveCount(3)
+  await expect(page.getByText('Saving page')).toHaveCount(0)
+})
+test('a scan that is deleted while its last page is being saved does not come back', async ({ page }) => {
+  await page.goto('/')
+  const { docId } = await makeScan(page, 1)
+  const after = await page.evaluate(async (docId) => {
+    const { db, deleteDoc, savePage } = await import('/src/db.js')
+    await deleteDoc(docId)
+    await savePage({ docId, left: () => true, w: 1, h: 1 })
+    const gone = await db.docs.count()
+    await savePage({ docId, left: () => false, w: 1, h: 1 }) // the camera is still open: a new scan
+    return [gone, await db.docs.count()]
+  }, docId)
+  expect(after).toEqual([0, 1])
+})
+test('back to the top: a tap goes up, another tap stops, and Back finds the same place again', async ({ page }) => {
+  await makeScan(page, 1)
+  await page.evaluate(async () => {
+    const { db } = await import('/src/db.js')
+    const [d] = await db.docs.toArray(), [{ id: _, ...p }] = await db.pages.toArray()
+    for (let i = 2; i <= 30; i++) await db.pages.add({ ...p, docId: await db.docs.add({ ...d, id: undefined, name: `Document ${i}`, createdAt: d.createdAt - i * 1e6, updatedAt: d.updatedAt - i * 1e6 }) })
+  })
+  await page.goto('/#/settings'); await page.goto('/#/')
+  await expect(page.getByText('Document 30', { exact: true })).toBeAttached()
+  const y = () => page.evaluate(() => Math.round(scrollY)), up = page.getByRole('button', { name: 'Back to the top' })
+  await expect(up).toHaveCount(0)
+  await page.waitForTimeout(400)
+  await page.evaluate(() => scrollTo(0, 99999))
+  const bottom = await y()
+  await up.click(); await page.waitForTimeout(500)
+  await page.getByRole('button', { name: 'Stop' }).click()
+  const mid = await y()
+  expect(mid).toBeGreaterThan(0); expect(mid).toBeLessThan(bottom)
+  await page.waitForTimeout(400)
+  expect(await y()).toBe(mid)
+  // Opens a scan from here and comes back
+  await page.evaluate(() => { addEventListener('click', () => { window.at = Math.round(scrollY) }, { capture: true, once: true }) })
+  await page.getByText('Document 14', { exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Open page 1' })).toBeVisible()
+  await expect.poll(y).toBe(0)
+  await page.getByRole('button', { name: 'Back to Home' }).click()
+  await expect.poll(async () => Math.abs((await y()) - (await page.evaluate(() => window.at)))).toBeLessThan(3)
+  await up.click()
+  await expect.poll(y).toBe(0)
+  await expect(up).toHaveCount(0)
 })

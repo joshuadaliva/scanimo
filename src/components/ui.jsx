@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useLayoutEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { getKey } from '../prefs'
 
@@ -20,6 +20,8 @@ const PATHS = {
   plus: 'M12 5v14M5 12h14',
   share: 'M12 15V4M8 7.500L12 4l4 3.500M5 13v6h14v-6',
   down: 'M12 4v11M8 11.500l4 3.500 4-3.500M5 20h14',
+  top: 'M12 19V5M6 11l6-6 6 6',
+  home: 'M4 11l8-7 8 7M6 9.500V20h12V9.500M10 20v-6h4v6',
   dots: 'M12 5.500h.01M12 12h.01M12 18.500h.01',
   folder: 'M3 6a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z',
   trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
@@ -35,6 +37,7 @@ const PATHS = {
   alert: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7.5V13M12 16.4h.01',
   bang: 'M12 5v9M12 18.500h.01',
   stop: 'M8 7h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1',
+  shield: 'M12 3l7 3v5c0 4.500-3 8.300-7 10-4-1.700-7-5.500-7-10V6zM9 12l2.200 2.200L15.200 10',
   lock: 'M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2M8 11V8a4 4 0 0 1 8 0v3',
   alignleft: 'M4 6h16M4 12h10M4 18h13',
   aligncenter: 'M4 6h16M7 12h10M6 18h12',
@@ -72,7 +75,7 @@ export function Icon({ name, size = 22, width = 2, className = '' }) {
 export function IconButton({ icon, label, className = '', ...rest }) {
   return (
     <button type="button" aria-label={label} title={label}
-      className={`flex size-11 shrink-0 items-center justify-center rounded-[14px] disabled:opacity-40 ${className}`} {...rest}>
+      className={`press flex size-11 shrink-0 items-center justify-center rounded-[14px] disabled:opacity-40 ${className}`} {...rest}>
       <Icon name={icon} />
     </button>
   )
@@ -89,7 +92,7 @@ const LOOKS = {
 export function Button({ icon, look = 'primary', busy, className = '', children, ...rest }) {
   return (
     <button type="button" disabled={busy || rest.disabled} {...rest}
-      className={`flex h-14 items-center justify-center rounded-2xl font-bold whitespace-nowrap disabled:opacity-60 ${LOOKS[look]} ${/(^| )px-/.test(className) ? '' : 'gap-2.5 px-4 text-base'} ${className}`}>
+      className={`press flex h-14 items-center justify-center rounded-2xl font-bold whitespace-nowrap disabled:opacity-60 ${LOOKS[look]} ${/(^| )px-/.test(className) ? '' : 'gap-2.5 px-4 text-base'} ${className}`}>
       {busy ? <Spinner size={20} /> : icon && <Icon name={icon} size={20} />}
       <span>{children}</span>
     </button>
@@ -121,12 +124,27 @@ export function BlobImage({ blob, ...rest }) {
 }
 
 // Bottom sheet on phones, centered box on bigger screens.
+// A copy of a closed sheet that slides away. It cannot be used or read aloud.
+function slideAway(d) {
+  if (!d.isConnected || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const r = d.getBoundingClientRect(), shade = document.createElement('div'), copy = document.createElement('div')
+  shade.className = 'sheet-shade'; shade.inert = true; shade.ariaHidden = 'true'
+  copy.className = `${d.className} sheet-out`
+  copy.innerHTML = d.innerHTML
+  copy.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'))
+  copy.querySelectorAll('[type=file]').forEach((e) => e.remove())
+  Object.assign(copy.style, { position: 'fixed', margin: 0, left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, overflow: 'hidden' })
+  shade.append(copy)
+  document.body.append(shade)
+  setTimeout(() => shade.remove(), 190)
+}
+
 export function Sheet({ title, onClose, children }) {
   const ref = useRef()
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = ref.current
     if (!d.open) d.showModal()
-    return () => d.close()
+    return () => { slideAway(d); d.close() }
   }, [])
   return (
     <dialog ref={ref} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose() }}
@@ -137,6 +155,27 @@ export function Sheet({ title, onClose, children }) {
           <h2 className="min-w-0 truncate text-[22px] font-extrabold tracking-tight">{title}</h2>
           <IconButton icon="x" label="Close" onClick={onClose} className="-mr-2" />
         </div>
+        {children}
+      </div>
+    </dialog>
+  )
+}
+
+// A small list right under the button at the top right.
+export function Dropdown({ label, title, onClose, children }) {
+  const ref = useRef()
+  useEffect(() => {
+    const d = ref.current
+    if (!d.open) d.showModal()
+    return () => d.close()
+  }, [])
+  return (
+    <dialog ref={ref} aria-label={label} onCancel={(e) => { e.preventDefault(); onClose() }}
+      onClick={(e) => { if (e.target === ref.current) onClose() }}
+      className="dropdown fixed top-[calc(max(16px,env(safe-area-inset-top))+46px)] right-3 bottom-auto left-auto m-0 w-64 max-w-[calc(100vw-24px)] overflow-visible rounded-[18px] border border-line bg-surface p-0 text-ink shadow-[0_12px_36px_rgba(18,25,43,0.22)]">
+      <span aria-hidden="true" className="absolute -top-[7px] right-4 size-3 rotate-45 border-t border-l border-line bg-surface" />
+      <div className="p-2">
+        <p className="truncate border-b border-line px-2 pt-1 pb-2.5 text-[13px] font-semibold text-muted">{title}</p>
         {children}
       </div>
     </dialog>
@@ -211,12 +250,18 @@ export function KeyNotice({ from }) {
 }
 export const OFF = 'bg-mat! text-muted!' // a marker button that cannot be used yet
 
-export function TopBar({ title, onBack, children }) {
+// The name of the screen that a path leads to, for the back button.
+export const backName = (path) => (path?.startsWith('/view') ? 'Page' : 'Pages')
+
+// to = the name of the screen that the back button opens
+export function TopBar({ title, onBack, to = 'Back', children }) {
   return (
     <header className="safe-top flex shrink-0 items-center gap-1 px-3 pb-2">
-      <IconButton icon="back" label="Back" onClick={onBack} />
-      <h1 className="min-w-0 flex-1 truncate text-center text-lg font-bold">{title}</h1>
-      {children || <span className="w-11" />}
+      <div className="flex flex-1 basis-0">
+        <button type="button" aria-label={to === 'Back' ? to : `Back to ${to}`} onClick={onBack} className="flex h-11 items-center gap-0.5 rounded-[14px] pr-2 text-[15px] font-bold whitespace-nowrap"><Icon name="back" />{to}</button>
+      </div>
+      {title && <h1 className="min-w-0 truncate text-center text-lg font-bold">{title}</h1>}
+      <div className="flex flex-1 basis-0 justify-end">{children}</div>
     </header>
   )
 }
@@ -224,17 +269,17 @@ export function TopBar({ title, onBack, children }) {
 export function BottomNav({ on, folderId }) {
   const item = (to, icon, text) => (
     <Link to={to} aria-current={on === to ? 'page' : undefined}
-      className={`flex flex-1 flex-col items-center justify-center gap-1.5 text-xs ${on === to ? 'font-extrabold text-accent' : 'font-semibold text-muted'}`}>
+      className={`press flex flex-1 flex-col items-center justify-center gap-1.5 text-xs ${on === to ? 'font-extrabold text-accent' : 'font-semibold text-muted'}`}>
       <Icon name={icon} size={24} /><span>{text}</span>
     </Link>
   )
   return (
     <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
       <div className="mx-auto flex h-[78px] max-w-xl px-5">
-        {item('/', 'file', 'Scans')}
-        <div className="flex w-[104px] justify-center">
+        {item('/', 'home', 'Home')}
+        <div className="flex flex-1 items-center justify-center">
           <Link to={`/camera${folderId ? `?folder=${folderId}` : ''}`} aria-label="Scan a document"
-            className="-mt-6 flex size-16 items-center justify-center rounded-3xl border-6 border-surface bg-pen text-white">
+            className="press flex size-13 items-center justify-center rounded-[18px] bg-pen text-white">
             <Icon name="scan" size={27} width={2.2} />
           </Link>
         </div>

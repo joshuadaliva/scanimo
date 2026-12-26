@@ -6,12 +6,14 @@ import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordi
 import { CSS } from '@dnd-kit/utilities'
 import { db, deleteDoc, deletePages, pagesOf, reorderPages, updateDoc } from '../db'
 import { getDraft, openPage } from '../draft'
+import { useSavingPages } from '../saving'
+import ToTop from '../components/ToTop'
 import { Mark, SelectHeader, useSelection } from '../select'
 import { stopPages, useJob, useReading } from '../ai/job'
-import { keyWorks } from '../prefs'
+import { getKey, keyWorks } from '../prefs'
 import AiButton, { useAiButton } from '../components/AiButton'
 import ExportSheet from '../components/ExportSheet'
-import { AiTag, BlobImage, Button, ConfirmSheet, Icon, IconButton, KeyNotice, MenuItem, NameSheet, Notice, OFF, ReadingNote, Sheet, Spinner, TopBar } from '../components/ui'
+import { AiTag, BlobImage, BottomNav, Button, ConfirmSheet, Dropdown, Icon, IconButton, KeyNotice, MenuItem, NameSheet, Notice, OFF, ReadingNote, Sheet, Spinner, TopBar } from '../components/ui'
 
 export default function Document() {
   const id = Number(useParams().id)
@@ -22,10 +24,11 @@ export default function Document() {
   const [note, setNote] = useState(useLocation().state?.note) // pages the AI scan skipped
   const sel = useSelection()
   const working = useAiButton()
+  const saving = useSavingPages(id)
   const reading = useReading()
   const { items: queue } = useJob()
   const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(MouseSensor, { activationConstraint: { delay: 280, tolerance: 8 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 280, tolerance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates, keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space'] } }),
   )
@@ -47,6 +50,7 @@ export default function Document() {
   const allSent = sel.on ? chosen.length > 0 && chosen.every((x) => reading.has(x)) : pages.some((p) => reading.has(p.id)) && !pages.some((p) => !p.ai && !reading.has(p.id))
   const aiPath = `/ai/${id}${sel.on ? `?pages=${chosen.join()}` : ''}`
 
+  const scanAi = () => (allSent ? go(run) : go(aiPath, { state: { from: 'Pages' } }))
   const arrange = (from, to) => {
     const next = arrayMove(ids, from, to)
     setOrder(next)
@@ -55,7 +59,7 @@ export default function Document() {
   function edit(p, n, erase) {
     openPage(p, n)
     if (erase) getDraft().only = 'erase'
-    go(erase ? '/erase' : p.check === 'corners' ? '/crop' : '/filters')
+    go(erase ? '/erase' : p.check === 'corners' ? '/crop' : '/filters', { state: { from: 'Pages' } })
   }
 
   const remove = async (list) => {
@@ -68,21 +72,23 @@ export default function Document() {
 
   return (
     <div className="flex min-h-dvh flex-col">
-      {sel.on ? <SelectHeader count={chosen.length} all={chosen.length === ids.length} onAll={() => sel.set(chosen.length === ids.length ? [] : ids)} onClose={sel.stop} /> : <TopBar title={doc.name} onBack={() => go(doc.folderId ? `/?folder=${doc.folderId}` : '/')}>
-        <IconButton icon="pen" label="Rename" onClick={() => setSheet({ kind: 'rename' })} />
+      {sel.on ? <SelectHeader count={chosen.length} all={chosen.length === ids.length} onAll={() => sel.set(chosen.length === ids.length ? [] : ids)} onClose={sel.stop} /> : <TopBar to={doc.folderId ? 'Folder' : 'Home'} onBack={() => go(doc.folderId ? `/?folder=${doc.folderId}` : '/')}>
+        <IconButton icon="dots" label="Scan options" aria-expanded={sheet?.kind === 'options'} className={sheet?.kind === 'options' ? 'bg-mat' : ''} onClick={() => setSheet({ kind: 'options' })} />
       </TopBar>}
-      <main className={`mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3.5 px-5 pt-3 ${aiReady ? 'pb-32' : 'pb-64'}`}>
-        <p className="text-sm text-muted">{sel.on ? 'Tap pages to add or remove them.' : 'Hold a page to select it, or hold and drag to change the order.'}</p>
+      <main className={`mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3.5 px-5 pt-3 ${sel.on && !aiReady ? 'pb-64' : 'pb-32'}`}>
+        {!sel.on && <h1 className="sr-only">{doc.name}</h1>}
+        <p className="min-h-10 text-sm text-muted">{sel.on ? 'Tap pages to add or remove them.' : 'Hold a page to select it, or hold and drag to change the order.'}</p>
         <DndContext sensors={sensors} collisionDetection={closestCenter}
           onDragStart={() => navigator.vibrate?.(8)}
           onDragEnd={({ active, over, delta }) => {
-            // Held without moving: that is selecting, not sorting.
-            if (Math.hypot(delta.x, delta.y) < 12) sel.toggle(active.id)
+            // Held in its own place, even with a shaky finger: that is selecting, not sorting.
+            if (inPlace(delta)) sel.toggle(active.id)
             else if (over && active.id !== over.id) arrange(ids.indexOf(active.id), ids.indexOf(over.id))
           }}>
           <SortableContext items={ids} strategy={rectSortingStrategy}>
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-4 gap-y-2">
               {pages.map((p, i) => <PageCard key={p.id} page={p} n={i + 1} mark={sel.on ? chosen.includes(p.id) : null} reading={reading.has(p.id) && (queue.find((q) => q.id === p.id && q.status === 'wait') ? 'Waiting for AI' : 'AI is reading it')} onOpen={() => (sel.on ? sel.toggle(p.id) : reading.has(p.id) ? go(run) : ['blur', 'text'].includes(p.check) ? setSheet({ kind: p.check, pageId: p.id }) : p.check ? edit(p, i + 1) : go(`/view/${p.id}`))} onMenu={() => setSheet({ kind: 'page', pageId: p.id })} />)}
+              {Array.from({ length: saving }, (_, i) => <li key={`s${i}`} className="flex aspect-[1/1.414] flex-col items-center justify-center gap-2 bg-mat text-sm font-bold text-muted"><Spinner />Saving page</li>)}
               <li hidden={sel.on}>
                 <button type="button" onClick={() => go(`/camera?doc=${id}`)}
                   className="flex min-h-38 w-full flex-col items-center justify-center gap-2 rounded-[14px] border-2 border-dashed border-edge text-[15px] font-bold">
@@ -94,15 +100,35 @@ export default function Document() {
         </DndContext>
         {working && !sel.on && <div className="h-16" />}
       </main>
-      <div className="safe-bottom fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface px-5 pt-3.5">
-        {!sel.on && <AiButton className="absolute bottom-full mb-4" />}
-        {!aiReady && <div className="mx-auto mb-3 max-w-xl"><KeyNotice from={sel.on && chosen.length ? aiPath : `/doc/${id}`} /></div>}
-        <div className={`mx-auto flex max-w-xl ${sel.on ? 'gap-2' : 'gap-2.5'}`}>
-          <Button icon="marker" look="marker" className={`${sel.on ? 'flex-[1.4] gap-1.5 px-2 text-[15px]' : 'flex-[1.4]'} ${aiReady ? '' : OFF}`} disabled={!aiReady || (sel.on ? !chosen.length : !pages.length)} onClick={() => go(allSent ? run : aiPath)}>{allSent ? 'See progress' : 'Scan with AI'}</Button>
-          <Button icon="share" className={sel.on ? 'flex-1 gap-1.5 px-2 text-[15px]' : 'flex-1'} disabled={sel.on ? !chosen.length : !pages.length} onClick={() => setSheet({ kind: 'export', chosen: sel.on ? chosen : ids })}>Export</Button>
-          {sel.on && <IconButton icon="trash" label="Delete selected pages" disabled={!chosen.length} className="h-14 w-12 bg-[#b42318] text-white" onClick={() => setSheet({ kind: 'deleteMany' })} />}
+      {sel.on ? (
+        <div className="safe-bottom fixed inset-x-0 bottom-0 z-10 border-t border-line bg-surface px-5 pt-3.5">
+          {!aiReady && <div className="mx-auto mb-3 max-w-xl"><KeyNotice from={chosen.length ? aiPath : `/doc/${id}`} /></div>}
+          <div className="mx-auto flex max-w-xl gap-2">
+            <Button icon="marker" look="marker" className={`flex-[1.4] gap-1.5 px-2 text-[15px] ${aiReady ? '' : OFF}`} disabled={!aiReady || !chosen.length} onClick={scanAi}>{allSent ? 'See progress' : 'Scan with AI'}</Button>
+            <Button icon="share" className="flex-1 gap-1.5 px-2 text-[15px]" disabled={!chosen.length} onClick={() => setSheet({ kind: 'export', chosen })}>Export</Button>
+            <IconButton icon="trash" label="Delete selected pages" disabled={!chosen.length} className="h-14 w-12 bg-[#b42318] text-white" onClick={() => setSheet({ kind: 'deleteMany' })} />
+          </div>
         </div>
-      </div>
+      ) : (
+        <>
+          <AiButton className="fixed bottom-[calc(94px+env(safe-area-inset-bottom))]" />
+          <ToTop high={working} />
+          <BottomNav folderId={doc.folderId} />
+        </>
+      )}
+
+      {sheet?.kind === 'options' && (
+        <Dropdown label="Scan options" title={doc.name} onClose={close}>
+          <MenuItem icon={allSent ? 'spark' : 'marker'} disabled={!aiReady} onClick={scanAi}>{allSent ? 'See progress' : 'Scan with AI'}</MenuItem>
+          {!aiReady && (
+            <button type="button" onClick={() => go(`/settings?from=${encodeURIComponent(`/doc/${id}`)}`)} className="-mt-1.5 mb-1 flex min-h-11 w-full items-center gap-1.5 rounded-xl pr-2 pl-12 text-left text-sm font-bold text-accent">
+              {getKey() ? 'Test your Gemini key first' : 'Add a Gemini key first'}<Icon name="next" size={16} />
+            </button>
+          )}
+          <MenuItem icon="share" onClick={() => setSheet({ kind: 'export', chosen: ids })}>Export</MenuItem>
+          <MenuItem icon="pen" onClick={() => setSheet({ kind: 'rename' })}>Rename</MenuItem>
+        </Dropdown>
+      )}
 
       {sheet?.kind === 'export' && <ExportSheet doc={doc} pages={pages} start={sheet.chosen} onClose={close} />}
       {sheet?.kind === 'rename' && (
@@ -116,7 +142,7 @@ export default function Document() {
             {locked && <><MenuItem icon="spark" onClick={() => go(run)}>See AI progress</MenuItem><MenuItem icon="stop" onClick={() => { close(); stopPages([page.id]) }}>Stop the AI scan</MenuItem></>}
             {!locked && (page.ai
               ? <MenuItem icon="marker" onClick={() => go(`/compare/${page.id}`)}>Open AI page</MenuItem>
-              : <MenuItem icon="marker" disabled={!aiReady} onClick={() => go(`/ai/${id}?pages=${page.id}`)}>Scan this page with AI</MenuItem>)}
+              : <MenuItem icon="marker" disabled={!aiReady} onClick={() => go(`/ai/${id}?pages=${page.id}`, { state: { from: 'Pages' } })}>Scan this page with AI</MenuItem>)}
             <MenuItem icon="share" disabled={locked} onClick={() => setSheet({ kind: 'export', chosen: [page.id] })}>Export this page</MenuItem>
             <MenuItem icon="eraser" disabled={locked} onClick={() => edit(page, at + 1, true)}>Erase marks</MenuItem>
             <MenuItem icon="crop" disabled={locked} onClick={() => edit(page, at + 1)}>Edit corners, filter or rotation</MenuItem>
@@ -160,8 +186,12 @@ export default function Document() {
 
 const CHECK = { corners: 'Check corners', blur: 'Looks blurry', text: 'No text' }
 
-function PageCard({ page, n, mark, reading, onOpen, onMenu }) {
+// Moved less than this: the page was only held, not dragged to another place.
+const inPlace = (d) => !d || Math.hypot(d.x, d.y) < 36
+
+function PageCard({ page, n, mark: chosen, reading, onOpen, onMenu }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: page.id })
+  const mark = isDragging && inPlace(transform) ? !chosen : chosen // shows while it is still held
   return (
     <li ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }} className={`flex flex-col gap-1 ${isDragging ? 'relative z-10 opacity-90' : ''}`}>
       <button type="button" ref={setActivatorNodeRef} {...attributes} {...listeners} onClick={onOpen} aria-label={`${mark === null ? 'Open' : 'Select'} page ${n}${reading ? `. ${reading}` : page.check ? `. ${CHECK[page.check]}` : ''}`} aria-pressed={mark === null ? undefined : mark}

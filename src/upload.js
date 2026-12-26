@@ -4,7 +4,8 @@ import { readPhoto } from './cv'
 import { quickSave, startDraft } from './draft'
 
 // One photo opens "Adjust corners". Several photos are cropped and saved together.
-export function usePhotoUpload(target) {
+// from = the name of the screen that uses it, for the back button
+export function usePhotoUpload(target, from) {
   const go = useNavigate()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -20,7 +21,7 @@ export function usePhotoUpload(target) {
     try {
       if (files.length === 1 || target.pageId) {
         await startDraft(await readPhoto(files[0]), target)
-        go('/crop')
+        go('/crop', { state: { from } })
         return
       }
       for (const f of files) {

@@ -6,7 +6,7 @@ import { useReading } from '../ai/job'
 import { PAPERS } from '../prefs'
 import AiPage, { useFonts } from '../components/AiPage'
 import { contain, useZoom } from '../zoom'
-import { Button, IconButton, Notice, Spinner, TopBar, useBlobUrl } from '../components/ui'
+import { backName, Button, IconButton, Notice, Spinner, TopBar, useBlobUrl } from '../components/ui'
 
 export default function AiCompare() {
   const pageId = Number(useParams().pageId)
@@ -40,8 +40,8 @@ export default function AiCompare() {
 
   return (
     <div className="flex h-dvh touch-pan-x touch-pan-y flex-col">
-      <TopBar title={ai.checked ? `Page ${n}` : `Check page ${n}`} onBack={() => go(back || `/doc/${page.docId}`)}>
-        <IconButton icon="right" label="Redo with AI" onClick={() => go(`/ai/${page.docId}?page=${pageId}`)} />
+      <TopBar to={backName(back)} title={ai.checked ? `Page ${n}` : `Check page ${n}`} onBack={() => go(back || `/doc/${page.docId}`)}>
+        <IconButton icon="right" label="Redo with AI" onClick={() => go(`/ai/${page.docId}?page=${pageId}`, { state: { from: 'AI page' } })} />
       </TopBar>
       <div className="flex justify-between px-5 pb-1 text-sm font-bold">
         <span className="text-muted">Your scan</span><span>AI page, {PAPERS[ai.paper].name}</span>

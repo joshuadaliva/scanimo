@@ -72,7 +72,7 @@ export default function AiRun() {
 
   return (
     <div className="flex h-dvh flex-col">
-      <TopBar title="Scan with AI" onBack={leave} />
+      <TopBar to="Pages" title="Scan with AI" onBack={leave} />
       {one ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-5">
           {page && (

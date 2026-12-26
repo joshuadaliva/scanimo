@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { makeScan, readDb } from './helpers'
+import { makeScan, openOptions, readDb } from './helpers'
 
 // Gemini answers only when the test says so. Gives { log, answer }.
 async function gemini(page) {
@@ -49,13 +49,14 @@ test('every way to scan or open that page leads to the progress', async ({ page 
   const { log } = await gemini(page)
   const { docId, ids } = await makeScan(page, 1, { ai: [1] })
   await start(page, docId)
+  await openOptions(page)
   await expect(button(page, 'Scan with AI')).toHaveCount(0)
   const progress = async () => { await expect(page).toHaveURL(new RegExp(`/ai/${docId}/run$`)); await expect(button(page, 'Keep using app')).toBeVisible() }
   await button(page, 'See progress').click(); await progress()
   await page.goto(`/#/doc/${docId}`); await button(page, /^Open page 1/).click(); await progress()
   await page.goto(`/#/doc/${docId}`); await button(page, 'Page 1 options').click(); await button(page, 'See AI progress').click(); await progress()
   for (const url of [`ai/${docId}`, `ai/${docId}?page=${ids[0]}`, `ai/${docId}?pages=${ids[0]}`, `compare/${ids[0]}`, `edit/${ids[0]}`]) {
-    await page.goto(`/#/doc/${docId}`); await expect(button(page, 'See progress')).toBeVisible()
+    await page.goto(`/#/doc/${docId}`); await openOptions(page); await expect(button(page, 'See progress')).toBeVisible()
     await page.goto(`/#/${url}`); await progress()
   }
   expect(log).toHaveLength(1)
@@ -79,7 +80,7 @@ test('Scan with AI takes only the pages that are not on their way', async ({ pag
   const { log, answer } = await gemini(page)
   const { docId, ids } = await makeScan(page, 3)
   await start(page, docId, `/#/ai/${docId}?pages=${ids[0]}`)
-  await button(page, 'Scan with AI').click()
+  await openOptions(page); await button(page, 'Scan with AI').click()
   await expect(button(page, 'Scan 2 pages with AI')).toBeVisible()
   await button(page, 'Scan 2 pages with AI').click()
   await expect.poll(async () => { answer(); return log.length }).toBe(3)
@@ -90,6 +91,7 @@ test('pages with an AI page are not scanned again just because another page is o
   await gemini(page)
   const { docId } = await makeScan(page, 2, { ai: [1] })
   await start(page, docId)
+  await openOptions(page)
   await expect(button(page, 'See progress')).toBeVisible()
   await expect(button(page, 'Scan with AI')).toHaveCount(0)
 })

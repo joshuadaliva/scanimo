@@ -82,7 +82,7 @@ export default function Viewer() {
 
   return (
     <div className="flex h-dvh touch-pan-x touch-pan-y flex-col">
-      <TopBar title={<span aria-live="polite">{pages.length > 1 ? `Page ${at + 1} of ${pages.length}` : 'Page 1'}</span>} onBack={() => go(`/doc/${page.docId}`)}>
+      <TopBar to="Pages" title={<span aria-live="polite">{pages.length > 1 ? `Page ${at + 1} of ${pages.length}` : 'Page 1'}</span>} onBack={() => go(`/doc/${page.docId}`)}>
         <IconButton icon="dots" label="Page options" onClick={() => setSheet('menu')} />
       </TopBar>
       {page.ai && (
@@ -117,7 +117,7 @@ export default function Viewer() {
         <div className="mx-auto flex max-w-xl px-3">
           {tool('crop', 'Edit', () => edit(), false, locked)}
           {tool('eraser', 'Erase', () => edit(true), false, locked)}
-          {locked ? tool('spark', 'Progress', () => go(`/ai/${page.docId}/run`), true) : page.ai ? tool('marker', page.ai.checked ? 'AI' : 'Check AI', () => go(`/compare/${id}`, { state: { back } }), !page.ai.checked) : tool('marker', 'AI', () => go(`/ai/${page.docId}?pages=${id}`))}
+          {locked ? tool('spark', 'Progress', () => go(`/ai/${page.docId}/run`), true) : page.ai ? tool('marker', page.ai.checked ? 'AI' : 'Check AI', () => go(`/compare/${id}`, { state: { back } }), !page.ai.checked) : tool('marker', 'AI', () => go(`/ai/${page.docId}?pages=${id}`, { state: { from: 'Page' } }))}
           {tool('share', 'Export', () => setSheet('export'), false, locked)}
         </div>
         {/* The page is already kept. This goes to the whole scan. */}

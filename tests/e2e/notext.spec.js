@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { readDb } from './helpers'
+import { openOptions, readDb } from './helpers'
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const checking = (page) => button(page, 'Checking')
@@ -113,7 +113,7 @@ test.describe('Next checks the new corners slowly', () => {
   })
   test('leaving meanwhile saves nothing', async ({ page }) => {
     const errors = []; page.on('pageerror', (e) => errors.push(e.message))
-    await start(page, 1500); await button(page, 'Back').click(); await page.waitForTimeout(3000)
+    await start(page, 1500); await button(page, 'Back to Home').click(); await page.waitForTimeout(3000)
     await expect(page).not.toHaveURL(/crop|view/); expect(await pagesSaved(page)).toBe(0); expect(errors).toEqual([])
   })
   test('it takes too long: the page is saved, and not marked as checked', async ({ page }) => {
@@ -179,7 +179,7 @@ test('leaving while it checks: no message on another screen', async ({ page }) =
   const errors = []; page.on('pageerror', (e) => errors.push(e.message))
   await slowCheck(page, 1500)
   await page.goto('/'); await upload(page, 'wall')
-  await button(page, 'Back').click(); await page.waitForTimeout(2500)
+  await button(page, 'Back to Home').click(); await page.waitForTimeout(2500)
   await expect(page.getByRole('dialog')).toHaveCount(0); expect(errors).toEqual([])
 })
 test('a finger on a corner is not interrupted', async ({ page }) => {
@@ -198,7 +198,7 @@ test('many photos at once: nothing stops, and only the page without text is mark
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/notext-many.png` })
   const docId = Number(/doc\/(\d+)/.exec(page.url())[1])
   // It was not asked about yet, so Scan with AI does.
-  await button(page, 'Scan with AI').click(); await button(page, 'Scan 2 pages with AI').click()
+  await openOptions(page); await button(page, 'Scan with AI').click(); await button(page, 'Scan 2 pages with AI').click()
   await expect(page.getByRole('heading', { name: 'No text found on page 2' })).toBeVisible(); expect(log).toHaveLength(0)
   await page.goto(`/#/doc/${docId}`)
   await button(page, 'Open page 2. No text').click()
@@ -206,7 +206,7 @@ test('many photos at once: nothing stops, and only the page without text is mark
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/notext-ask.png` })
   await ask.getByRole('button', { name: 'Keep it' }).click()
   await expect(button(page, 'Open page 2')).toBeVisible()
-  await button(page, 'Scan with AI').click(); await button(page, 'Scan 2 pages with AI').click()
+  await openOptions(page); await button(page, 'Scan with AI').click(); await button(page, 'Scan 2 pages with AI').click()
   await expect.poll(() => log.length).toBeGreaterThan(0)
 })
 test('many photos: retake leads to the camera for that page', async ({ page }) => {

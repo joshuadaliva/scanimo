@@ -99,7 +99,7 @@ export async function saveDraft(d) {
     toBlob(shrink(done, done.width, done.height, 480), 0.82),
   ])
   return savePage({
-    docId: d.docId, pageId: d.pageId, folderId: d.folderId,
+    docId: d.docId, pageId: d.pageId, folderId: d.folderId, left: d.left,
     ...(!keepPhoto && { original }),
     // The AI page only fits the exact scan it was made from.
     ...(d.pageId && shapeChanged(d) && { ai: undefined, aiText: undefined }),

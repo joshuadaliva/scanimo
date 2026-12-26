@@ -4,6 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { WHOLE, findPaper, isBlurry, likeness, newCanvas, shrink, warmup } from '../cv'
 import { quickSave, startDraft } from '../draft'
 import { pagesOf } from '../db'
+import { addSaving, endSaving } from '../saving'
 import { usePhotoUpload } from '../upload'
 import { BlobImage, Button, Icon, IconButton, Notice, Spinner } from '../components/ui'
 
@@ -35,17 +36,20 @@ export default function Camera() {
   const [zoom, setZoom] = useState(null) // { min, max, now }, null = this phone can't
   const pinch = useRef({ at: new Map(), want: null })
   const [saving, setSaving] = useState(0)
+  const [opening, setOpening] = useState(false) // the corner was tapped before the first page was saved
+  useEffect(() => { if (opening && docId) go(`/doc/${docId}`) }, [opening, docId])
   const [flash, setFlash] = useState(0)
   const [error, setError] = useState('')
   const queue = useRef(Promise.resolve())
   const gone = useRef(false)
+  const visit = useRef({ docId }) // shared with the scan screen, so it knows which photos are still coming
   const slot = useRef() // the corner where scanned pages are collected
   const [jumps, setJumps] = useState([]) // pages on their way to it
   const [landed, setLanded] = useState('') // the last page that got there
   const target = useRef()
   target.current = { docId: target.current?.docId || docId, pageId, folderId }
 
-  const upload = usePhotoUpload(target.current)
+  const upload = usePhotoUpload(target.current, 'Camera')
   const pages = useLiveQuery(() => (docId ? pagesOf(docId) : []), [docId]) || []
 
   // Start the camera
@@ -97,7 +101,7 @@ export default function Camera() {
     if (!many) {
       try {
         await startDraft(photo, target.current)
-        go('/crop')
+        go('/crop', { state: { from: 'Camera' } })
       } catch (e) {
         setError(e.message)
         live.current.busy = false
@@ -106,19 +110,23 @@ export default function Camera() {
     }
     // Many pages: keep the camera open, save in the background one by one.
     setSaving((n) => n + 1)
+    visit.current.docId = target.current.docId
+    addSaving(visit.current)
     jump(photo)
     queue.current = queue.current.then(async () => {
       try {
-        const id = await quickSave(photo, target.current)
+        const id = await quickSave(photo, { ...target.current, left: () => gone.current })
         if (!target.current.docId) {
-          target.current.docId = id
+          target.current.docId = visit.current.docId = id
           if (!gone.current) setParams({ doc: id }, { replace: true })
         }
       } catch (e) {
         setError(e.message)
         setLanded('') // it was not saved
+        setOpening(false)
       } finally {
         setSaving((n) => n - 1)
+        endSaving(visit.current)
       }
     })
     setTimeout(() => { live.current.busy = false }, 500)
@@ -262,7 +270,7 @@ export default function Camera() {
   }
 
   const count = Math.max(0, pages.length + saving - jumps.length) // goes up when the page lands
-  const leave = () => (docId ? go(`/doc/${docId}`) : go('/'))
+  const leave = () => { gone.current = true; go(docId ? `/doc/${docId}` : '/') }
   const hint = !quad ? 'Point at a paper' : !auto ? 'Page found' : live.current.taken ? 'Saved. Show the next page' : soft ? 'Blurry. Hold still, or move back a little' : 'Page found. Hold still…'
 
   return (
@@ -323,8 +331,9 @@ export default function Camera() {
             </svg>
           </button>
           <div ref={slot} className="size-14">
-            {count > 0 && !pageId && <button type="button" disabled={!docId || saving > 0} onClick={() => go(`/doc/${docId}`)} aria-label={`Done, open the ${count} scanned`} className="relative flex size-14 items-center justify-center">
+            {count > 0 && !pageId && <button type="button" disabled={!docId && !saving} onClick={() => (docId ? go(`/doc/${docId}`) : setOpening(true))} aria-label={`Done, open the ${count} scanned`} className="relative flex size-14 items-center justify-center">
               {landed ? <img src={landed} alt="" className="max-h-13 max-w-10 rounded" /> : pages.length ? <BlobImage blob={pages.at(-1).thumb} alt="" className="max-h-13 max-w-10 rounded" /> : <Spinner size={22} />}
+              {opening && <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/45"><Spinner size={24} /></span>}
               <span className="absolute -top-1 -right-0.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-pen px-1.5 text-[13px] font-bold">{count}</span>
             </button>}
           </div>

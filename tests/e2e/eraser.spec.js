@@ -106,7 +106,7 @@ test('leaving asks first, and nothing is saved', async ({ page }) => {
   const { docId, ids } = await makeScan(page, 1)
   await openEraser(page, docId)
   await rub(page, await spot(page, ...MARK))
-  await button(page, 'Back').click()
+  await button(page, 'Back to Pages').click()
   await button(page, 'Leave').click()
   await expect(button(page, 'Open page 1')).toBeVisible()
   expect((await readDb(page, ids[0])).erase).toBeUndefined()

@@ -5,6 +5,7 @@ import { db, deleteDoc, deleteFolder, pagesOf, updateDoc } from '../db'
 import { usePhotoUpload } from '../upload'
 import { Mark, SelectHeader, useHold, useSelection } from '../select'
 import AiButton, { useAiButton } from '../components/AiButton'
+import ToTop from '../components/ToTop'
 import News from '../components/News'
 import { AiTag, BlobImage, BottomNav, Button, ConfirmSheet, Icon, IconButton, MenuItem, NameSheet, Notice, Sheet } from '../components/ui'
 
@@ -23,7 +24,7 @@ export default function Library() {
   const [find, setFind] = useState('')
   const [sheet, setSheet] = useState(null) // { kind, doc }
   const fileRef = useRef()
-  const upload = usePhotoUpload({ folderId })
+  const upload = usePhotoUpload({ folderId }, folderId ? 'Folder' : 'Home')
   const sel = useSelection()
   const working = useAiButton()
   const hold = useHold(sel.toggle)
@@ -83,19 +84,20 @@ export default function Library() {
 
   return (
     <>
-      {sel.on && <SelectHeader count={chosen.length} all={chosen.length === shown.length} onAll={() => sel.set(chosen.length === shown.length ? [] : shown.map((d) => d.id))} onClose={sel.stop} />}
+      {sel.on && <SelectHeader over count={chosen.length} all={chosen.length === shown.length} onAll={() => sel.set(chosen.length === shown.length ? [] : shown.map((d) => d.id))} onClose={sel.stop} />}
       <main className="mx-auto flex max-w-3xl flex-col gap-4 px-5 pt-6 pb-32">
-        <div hidden={sel.on} className="flex items-center justify-between [&[hidden]]:hidden">
+        {/* Nothing above the scans goes away while selecting, so they stay under the finger. */}
+        <div inert={sel.on} className={`flex items-center justify-between ${sel.on ? 'invisible' : ''}`}>
           <h1 className="text-3xl font-extrabold tracking-tight">My scans</h1>
           <IconButton icon="image" label="Upload a photo" className="-mr-2" disabled={upload.busy} onClick={() => fileRef.current.click()} />
         </div>
-        {!sel.on && <News used />}
+        <News used />
         <label className="flex h-[50px] items-center gap-2.5 rounded-[14px] border border-line bg-surface px-3.5 focus-within:border-accent">
           <Icon name="search" size={20} className="text-muted" />
           <input type="search" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Search scans" placeholder="Search names or text inside"
             className="min-w-0 flex-1 bg-transparent text-base font-medium outline-none" />
         </label>
-        <div hidden={sel.on} className="-mx-5 flex gap-2 overflow-x-auto px-5 py-1 [&[hidden]]:hidden [scrollbar-width:none]">
+        <div inert={sel.on} className={`-mx-5 flex gap-2 overflow-x-auto px-5 py-1 [scrollbar-width:none] ${sel.on ? 'opacity-40' : ''}`}>
           <button type="button" aria-pressed={!folder} className={chip(!folder)} onClick={() => setParams({}, { replace: true })}>All</button>
           {folders.map((f) => (
             <button key={f.id} type="button" aria-pressed={folder?.id === f.id} className={chip(folder?.id === f.id)}
@@ -139,6 +141,7 @@ export default function Library() {
         )}
         {working && !sel.on && <div className="h-12" />}
       </main>
+      {!sel.on && <ToTop high={working} />}
       {!sel.on && <AiButton className="fixed bottom-[calc(94px+env(safe-area-inset-bottom))]" />}
       {picker}
       <Notice onClose={upload.clear}>{upload.error}</Notice>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, pagesOf } from '../db'
 import { addPages, useReading } from '../ai/job'
@@ -31,6 +31,7 @@ const check = (p) => {
 export default function AiSetup() {
   const id = Number(useParams().id)
   const q = useSearchParams()[0]
+  const from = useLocation().state?.from // the name of the screen before this one
   const only = (q.get('pages') || q.get('page') || '').split(',').map(Number).filter(Boolean) // chosen pages
   const go = useNavigate()
   const data = useLiveQuery(async () => ({ doc: await db.docs.get(id), pages: await pagesOf(id) }), [id])
@@ -77,7 +78,7 @@ export default function AiSetup() {
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <TopBar title="Scan with AI" onBack={() => go(-1)} />
+      <TopBar to={from} title="Scan with AI" onBack={() => go(-1)} />
       <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-5 px-5 pt-3 pb-6">
         <div className="flex flex-col gap-2">
           <h2 className="text-[26px] leading-tight font-extrabold tracking-tight">Pick your <span className="bg-marker px-1 text-[#12192b]">paper size</span></h2>

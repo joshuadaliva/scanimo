@@ -9,6 +9,7 @@ import { FILTERS } from '../look'
 import * as prefs from '../prefs'
 import { BottomNav, Button, Icon, Sheet, Spinner } from '../components/ui'
 import { getTheme, setTheme } from '../theme'
+import { summary, useJob } from '../ai/job'
 import { builtAt, openNews, timeText, versionName } from '../updates'
 
 const { PAPERS } = prefs
@@ -92,6 +93,8 @@ const CARD = {
 }
 
 export default function Settings() {
+  const job = useJob()
+  const reading = summary(job).active // the key is locked meanwhile, or the scan would stop halfway
   const go = useNavigate()
   const from = useSearchParams()[0].get('from') // the AI screen that sent the user here
   const [sheet, setSheet] = useState(from ? 'ai' : '')
@@ -117,7 +120,7 @@ export default function Settings() {
   // The tick moves first, then the sheet closes.
   const pick = (setter) => (v) => { setter(v); changed(); setTimeout(close, 160) }
   const state = prefs.keyState()
-  const [look, icon, title, text] = CARD[state]
+  const [look, icon, title, text] = reading ? ['bg-marker text-[#12192b]', 'lock', 'AI is reading your pages', 'You can change your key when it is done.'] : CARD[state]
   const back = from && state === 'ok' && (
     <Button look="marker" icon="marker" onClick={() => go(from, { replace: true })}>{from.startsWith('/doc/') ? 'Back to your scan' : 'Back to Scan with AI'}</Button>
   )
@@ -151,13 +154,20 @@ export default function Settings() {
         <Group title="App">
           <Row icon="moon" name="Theme" value={label(LISTS.theme)} onClick={() => setSheet('theme')} />
           <Row icon="info" name="Version" value={`${versionName} · ${timeText(builtAt)}`} onClick={() => { openNews(); go('/') }} />
+          <Row icon="shield" name="Privacy & Terms" value="" onClick={() => go('/privacy')} />
         </Group>
       </main>
       <div role="status" className={`pointer-events-none fixed inset-x-5 bottom-[calc(122px+env(safe-area-inset-bottom))] z-20 mx-auto w-max max-w-[calc(100%-40px)] rounded-[14px] bg-ink px-4.5 py-3 text-[15px] font-semibold text-ground transition-opacity ${toast ? '' : 'opacity-0'}`}>{toast}</div>
       <BottomNav on="/settings" />
 
-      {sheet === 'ai' && <AiSheet onChange={changed} onClose={close} onRemove={() => setSheet('remove')} back={back} />}
-      {sheet === 'remove' && (
+      {reading && ['ai', 'remove'].includes(sheet) && (
+        <Sheet title="Your key is in use" onClose={close}>
+          <Note>AI is still reading your pages. Changing or removing the key now would stop it halfway.</Note>
+          <Button onClick={() => go(`/ai/${job.items[0].docId}/run`)}>See progress</Button>
+        </Sheet>
+      )}
+      {sheet === 'ai' && !reading && <AiSheet onChange={changed} onClose={close} onRemove={() => setSheet('remove')} back={back} />}
+      {sheet === 'remove' && !reading && (
         <Sheet key="remove" title="Remove API key?" onClose={close}>
           <Note>AI scan will turn off. Your scans stay on this phone, and normal scanning still works.</Note>
           <div className="flex flex-col gap-2.5">

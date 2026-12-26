@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { makeScan, openScan, readDb } from './helpers'
+import { makeScan, openOptions, openScan, readDb } from './helpers'
 
 const button = (page, name, exact = false) => page.getByRole('button', { name, exact })
 const dialog = (page) => page.getByRole('dialog')
@@ -86,7 +86,7 @@ test('best quality is bigger than balanced, and editing an old scan keeps its ow
 })
 test('default export opens on that format; Word without an AI page becomes PDF', async ({ page }) => {
   const plain = await makeScan(page, 1), ai = await makeScan(page, 1, { ai: [1] })
-  const format = async (docId, name) => { await openScan(page, docId); await button(page, 'Export', true).click(); await expect(button(page, name, true)).toHaveAttribute('aria-pressed', 'true') }
+  const format = async (docId, name) => { await openScan(page, docId); await openOptions(page); await button(page, 'Export', true).click(); await expect(button(page, name, true)).toHaveAttribute('aria-pressed', 'true') }
   await open(page); await choose(page, 'Default export', 'Image'); await format(plain.docId, 'JPG')
   await open(page); await choose(page, 'Default export', 'Word'); await format(ai.docId, 'Word'); await page.reload(); await format(plain.docId, 'PDF')
 })
@@ -205,4 +205,33 @@ test('A5: scanned with AI, built and exported in that size', async ({ page }) =>
     return [Math.round(s.width), Math.round(s.height)]
   }, ids[0])
   expect(box).toEqual([420, 595])
+})
+
+test('the key is locked while the AI reads, and opens again when it is done', async ({ page }) => {
+  let hold = true
+  const text = { text: 'Hello page', box_2d: [100, 100, 130, 500], font: 'times', bold: false, italic: false, underline: false, align: 'left', color: '#000000', unsure: [] }
+  const reply = JSON.stringify({ texts: [text], tables: [], lines: [], boxes: [], images: [], header_end: 0, footer_start: 1000 })
+  await page.route('https://generativelanguage.googleapis.com/**', async (r) => {
+    while (hold) await new Promise((f) => setTimeout(f, 50))
+    await r.fulfill({ json: { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: reply }] } }] } }).catch(() => {})
+  })
+  await page.addInitScript(() => { localStorage.setItem('gemini-key', 'k'); localStorage.setItem('gemini-key-works', 'yes') })
+  const { docId, ids } = await makeScan(page, 1)
+  await page.evaluate(async ([docId, id]) => { const { addPages } = await import('/src/ai/job.js'); addPages(docId, [{ id, n: 1 }], { paper: 'a4', model: 'gemini-3.6-flash', matchFonts: true, keepImages: true }); location.hash = '#/settings' }, [docId, ids[0]])
+  await page.getByRole('button', { name: /AI is reading your pages/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Your key is in use' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'See progress' })).toBeVisible()
+  await expect(page.getByLabel('Gemini API key')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  hold = false
+  await page.getByRole('button', { name: /AI scan is on/ }).click()
+  await expect(page.getByRole('button', { name: 'Remove API key' })).toBeVisible()
+})
+test('Privacy & Terms opens from Settings and goes back', async ({ page }) => {
+  await page.goto('/#/settings')
+  await page.getByRole('button', { name: 'Privacy & Terms' }).click()
+  await expect(page.getByRole('heading', { name: 'Privacy & Terms' })).toBeInViewport()
+  await expect(page.getByRole('heading', { name: 'Terms of use' })).toBeAttached()
+  await page.getByRole('button', { name: 'Back to Settings' }).click()
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
 })

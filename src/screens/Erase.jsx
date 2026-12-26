@@ -5,7 +5,7 @@ import { unturn } from '../erase'
 import { useErased, useLook } from '../look'
 import { useZoom } from '../zoom'
 import PageCanvas, { fitTurned } from '../components/PageCanvas'
-import { Button, ConfirmSheet, IconButton, Notice, Spinner, TopBar } from '../components/ui'
+import { backName, Button, ConfirmSheet, IconButton, Notice, Spinner, TopBar } from '../components/ui'
 import { saveError } from './Filters'
 
 export default function Erase() {
@@ -45,7 +45,7 @@ function Eraser({ draft }) {
 
   return (
     <div className="flex h-dvh touch-pan-x touch-pan-y flex-col">
-      <TopBar title="Erase marks" onBack={() => (changed ? setAsk(true) : leave())} />
+      <TopBar to={draft.only === 'erase' ? backName(draft.back) : 'Edit'} title="Erase marks" onBack={() => (changed ? setAsk(true) : leave())} />
       {canvas ? <Board canvas={canvas} turn={draft.rotation} brush={brush} onStroke={(s) => change([...strokes, s])} />
         : <div className="flex min-h-0 flex-1 items-center justify-center">{!look.error && <Spinner />}</div>}
       <div className="safe-bottom shrink-0 border-t border-line bg-surface px-5 pt-4">

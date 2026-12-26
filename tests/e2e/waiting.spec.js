@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { makeScan, readDb } from './helpers'
+import { makeScan, openOptions, readDb } from './helpers'
 
 const one = { box_2d: [100, 300, 160, 700], text: 'Hello from the test', font: 'times', align: 'left', color: '#000000' }
 const reply = { texts: [one], tables: [], lines: [], boxes: [], images: [] }
@@ -108,7 +108,7 @@ test('round button: at the bottom right, over nothing important, and it changes 
   await button(page, 'Keep using app').click()
   const round = button(page, 'Scanning with AI: 0 of 1 done')
   await expect(round).toHaveText('0/1'); await page.waitForTimeout(300)
-  const b = await round.boundingBox(), size = page.viewportSize(), below = await button(page, 'Export').boundingBox()
+  const b = await round.boundingBox(), size = page.viewportSize(), below = await page.getByRole('navigation').boundingBox()
   expect(size.width - b.x - b.width).toBeCloseTo(16, 0); expect(b.width).toBe(b.height)
   expect(b.y + b.height).toBeLessThan(below.y)
   await expect(page.getByText('Hold a page to select it')).toBeInViewport()
@@ -169,7 +169,7 @@ test('back while the pages are still checked: nothing is started', async ({ page
   const log = await gemini(page)
   await page.route('**/src/ai/words.js*', async (r) => { await new Promise((ok) => setTimeout(ok, 2000)); await r.continue() }) // a slow phone
   const { docId } = await makeScan(page, 1)
-  await page.goto(`/#/doc/${docId}`); await button(page, 'Scan with AI').click()
+  await page.goto(`/#/doc/${docId}`); await openOptions(page); await button(page, 'Scan with AI').click()
   await button(page, 'Scan 1 page with AI').click()
   await expect(button(page, 'Scan 1 page with AI')).toBeDisabled()
   await button(page, 'Back').click()

@@ -68,7 +68,7 @@ test('the bar waits while the AI is reading pages', async ({ page }) => {
   await page.goto(`/#/ai/${docId}`)
   await button(page, 'Scan 1 page with AI').click()
   await expect(page.getByText('Gemini is reading it')).toBeVisible()
-  await button(page, 'Back').click(); await button(page, 'Back').click()
+  await button(page, 'Back to Pages').click(); await button(page, 'Back to Home').click()
   await expect(page.getByText(/Scanning with AI/)).toBeVisible()
   await page.evaluate(async () => (await import('/src/updates.js')).setReady())
   await expect(bar(page)).toHaveCount(0)

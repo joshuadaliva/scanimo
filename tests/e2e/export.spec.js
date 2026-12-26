@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
-import { makeScan, openScan } from './helpers'
+import { makeScan, openOptions, openScan } from './helpers'
 
 const save = async (page) => {
   const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /^Save/ }).click()])
@@ -63,6 +63,7 @@ test('export from the viewer', async ({ page }) => {
 test('the Export button of the scan still takes every page', async ({ page }) => {
   const { docId } = await makeScan(page, 2)
   await openScan(page, docId)
+  await openOptions(page)
   await page.getByRole('button', { name: 'Export', exact: true }).click()
   expect(pagesIn((await save(page)).data)).toBe(2)
 })

@@ -28,6 +28,8 @@ export async function makeScan(page, count = 3, options = {}) {
   }, { count, options })
 }
 
+// The three dots of a scan: Scan with AI, Export and Rename
+export const openOptions = (page) => page.getByRole('button', { name: 'Scan options' }).click()
 export const openScan = async (page, docId) => {
   await page.goto(`/#/doc/${docId}`)
   await expect(page.getByRole('button', { name: 'Open page 1' })).toBeVisible()

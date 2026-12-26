@@ -51,9 +51,10 @@ export function useHold(onHold) {
   })
 }
 
-export function SelectHeader({ count, all, onAll, onClose }) {
+// over = on top of the screen's own title, so nothing below it moves
+export function SelectHeader({ count, all, onAll, onClose, over }) {
   return (
-    <header className="safe-top sticky top-0 z-20 flex shrink-0 items-center gap-1 bg-tint px-3 pb-2">
+    <header className={`safe-top ${over ? 'fixed inset-x-0' : 'sticky'} top-0 z-20 flex shrink-0 items-center gap-1 bg-tint px-3 pb-2`}>
       <IconButton icon="x" label="Stop selecting" onClick={onClose} />
       <h1 aria-live="polite" className="min-w-0 flex-1 truncate text-lg font-bold">{count} selected</h1>
       <button type="button" onClick={onAll} className="h-11 rounded-xl px-3 text-[15px] font-bold text-accent">{all ? 'Select none' : 'Select all'}</button>

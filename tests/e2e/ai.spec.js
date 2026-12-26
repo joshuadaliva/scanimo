@@ -60,7 +60,7 @@ test('the message is also on the main screen, and leads back to the progress', a
   await expect(page.getByText('0 of 2 pages ready')).toBeVisible()
 })
 test('cancel stops it', async ({ page }) => {
-  const log = await gemini(page, () => ({ wait: 800 }))
+  const log = await gemini(page, () => ({ wait: 3000 }))
   const { docId, ids } = await makeScan(page, 4)
   await start(page, docId, 4)
   await expect(page.getByText('Gemini is reading it')).toHaveCount(2)

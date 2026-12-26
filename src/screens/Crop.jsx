@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { GUESS, WHOLE, detect, validCorners } from '../cv'
 import { pagesOf } from '../db'
 import { clearDraft, findText, getDraft, photoOf, saveDraft, setCorners as keepCorners } from '../draft'
@@ -16,6 +16,7 @@ const clamp = (n) => Math.min(1, Math.max(0, n))
 export default function Crop() {
   const draft = getDraft()
   const go = useNavigate()
+  const from = useLocation().state?.from // the name of the screen before this one
   const [ready, setReady] = useState(!!draft?.photo)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -24,17 +25,17 @@ export default function Crop() {
     return () => { off = true }
   }, [])
   if (!draft) return <Navigate to="/" replace />
-  if (ready) return <Editor draft={draft} />
+  if (ready) return <Editor draft={draft} from={from} />
   return (
     <div className="flex h-dvh flex-col bg-night text-white">
-      <TopBar title="Adjust corners" onBack={() => go(-1)} />
+      <TopBar to={from} title="Adjust corners" onBack={() => go(-1)} />
       <div className="flex flex-1 items-center justify-center">{!error && <Spinner />}</div>
       <Notice onClose={() => go(-1)}>{error}</Notice>
     </div>
   )
 }
 
-function Editor({ draft }) {
+function Editor({ draft, from }) {
   const go = useNavigate()
   const view = useRef()
   const loupe = useRef()
@@ -201,7 +202,7 @@ function Editor({ draft }) {
 
   return (
     <div className="flex h-dvh touch-pan-x touch-pan-y flex-col bg-night text-white">
-      <TopBar title="Adjust corners" onBack={() => !busy && go(-1)} />
+      <TopBar to={from} title="Adjust corners" onBack={() => !busy && go(-1)} />
       <div {...zoom.area} aria-label="Photo. Pinch to zoom." className="relative min-h-0 flex-1 overflow-hidden bg-[#05080f] select-none">
         {size && (
           <div {...zoom.content}>

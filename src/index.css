@@ -77,16 +77,25 @@
 }
 
 @utility safe-top { padding-top: max(16px, env(safe-area-inset-top)); }
+/* A button gives in a little under the finger. */
+@utility press {
+  transition: scale 0.12s;
+  &:active:not(:disabled) { scale: 0.96; }
+  @media (prefers-reduced-motion: reduce) { scale: none !important; }
+}
 @utility safe-bottom { padding-bottom: max(20px, env(safe-area-inset-bottom)); }
 
 .sheet { animation: rise 0.2s ease-out; }
+.dropdown { transform-origin: calc(100% - 22px) -6px; animation: dropdown 0.16s ease-out; }
+.dropdown::backdrop { background: transparent; }
+@keyframes dropdown { from { transform: scale(0.85); opacity: 0; } }
 .float { animation: float 0.25s ease-out; }
 @keyframes float { from { transform: scale(0.6); opacity: 0; } 70% { transform: scale(1.08); } }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
 .blink { animation: blink 0.25s ease-out; }
 @keyframes blink { from { opacity: 0.9; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .sheet, .blink, .float { animation: none; }
+  .sheet, .dropdown, .blink, .float { animation: none; }
   .animate-spin { animation-duration: 3s; }
 }
 
@@ -102,3 +111,19 @@
   .pop { animation: none; }
 }
 @media (prefers-reduced-motion: reduce) { .beam { animation: none; top: 50%; } .sweep { animation: none; transform: translateY(50%); } }
+
+/* From one screen to the next. Only the content moves: the bottom bar stays where it is. */
+:root[data-move='in'] { --from: 32px; }
+:root[data-move='back'] { --from: -32px; }
+:root[data-move='side'] { --from: 0px; }
+:root:is([data-move='in'], [data-move='back'], [data-move='side']) #root :is(main, header) { animation: screen-in 0.22s ease-out; }
+#root { overflow-x: clip; }
+@keyframes screen-in { from { transform: translateX(var(--from)); opacity: 0; } }
+/* Closing a sheet */
+.sheet-shade { position: fixed; inset: 0; z-index: 40; pointer-events: none; animation: shade-out 0.18s ease-in both; }
+.sheet-out { animation: fall 0.18s ease-in both; }
+@keyframes shade-out { from { background: rgb(12 17 29 / 0.58); } to { background: transparent; } }
+@keyframes fall { to { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-move] #root :is(main, header) { animation: none !important; }
+}
