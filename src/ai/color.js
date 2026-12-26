@@ -111,6 +111,8 @@ export function wordColors(texts) {
   const black = median(known.map((o) => o.light))
   const found = own.map((o, i) => {
     if (!o) return null
+    // Less color than the rest of the page: on a page in dark blue, that is a black heading and not a brown one.
+    if (size(cast) && size(o.v) < size(cast) && alike(less(o.v), cast) < -0.8) return ''
     const parts = texts[i].parts.map((p) => ({ ...p, v: less(p.v) }))
     // Most of the words must have this color, not one part of them.
     const main = parts.filter((p) => size(p.v) > least * 0.7)

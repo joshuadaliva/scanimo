@@ -21,7 +21,12 @@ const { a5, ...USUAL } = PAPERS
 
 // Looks for text on each page as soon as the screen opens, so there is nothing to wait for at the button.
 const looked = new WeakMap() // picture -> is there text
-const check = (p) => { if (!looked.has(p.result)) looked.set(p.result, hasWords(p.result)); return looked.get(p.result) }
+const check = (p) => {
+  if (p.textOk) return true // checked right after the photo
+  if (p.check === 'text') return false
+  if (!looked.has(p.result)) looked.set(p.result, hasWords(p.result))
+  return looked.get(p.result)
+}
 
 export default function AiSetup() {
   const id = Number(useParams().id)

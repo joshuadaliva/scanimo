@@ -142,3 +142,13 @@ test('a page printed fully in a clear color keeps it', () => {
   for (const c of [[31, 63, 174], [31, 56, 120], [176, 32, 32], [30, 120, 50]]) for (const x of wordColors([ink(c), ink(c), ink(c), ink(c)])) expect(x, String(c)).not.toBe('')
   expect(wordColors([ink([31, 63, 174])])[0]).not.toBe('')
 })
+test('a black heading stays black on a page that is mostly dark navy', () => {
+  const navy = [40, 48, 84], list = wordColors([ink([24, 24, 27]), ...Array.from({ length: 8 }, () => ink(navy))])
+  expect(list[0]).toBe('')
+  expect(list.filter((c) => c && hue(c) < 60)).toEqual([]) // nothing turned brown
+})
+test('really brown and red words on such a page keep their color', () => {
+  const navy = [40, 48, 84], [brown, red] = wordColors([ink([120, 70, 30]), ink([190, 30, 35]), ...Array.from({ length: 8 }, () => ink(navy))])
+  expect(hue(brown)).toBeLessThan(50); expect(strong(brown)).toBeGreaterThan(0.4)
+  expect(hue(red) > 340 || hue(red) < 15).toBe(true)
+})

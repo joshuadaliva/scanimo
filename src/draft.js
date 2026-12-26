@@ -1,5 +1,6 @@
 // The page being worked on, between the camera, corners, filters and eraser screens.
 import { applyFilter, findPaper, isBlurry, readPhoto, rotate, shrink, toBlob, warp, GUESS, WHOLE } from './cv'
+import { hasWords } from './ai/builder'
 import { savePage } from './db'
 import { erased, moveStrokes } from './erase'
 import { filterPref, qualityPref } from './prefs'
@@ -30,7 +31,7 @@ export function openPage(p, number, back) {
     flat: null, photo: null, source: p.original, saved: p.result,
     corners: p.corners, rotation: p.rotation, filter: p.filter, quality: p.quality, erase: p.erase || [], realShape: p.realShape,
     was: { corners: p.corners, rotation: p.rotation, filter: p.filter },
-    docId: p.docId, pageId: p.id, number, editing: true, hasAi: !!p.ai, found: p.check !== 'corners', back: back || `/doc/${p.docId}`,
+    docId: p.docId, pageId: p.id, number, editing: true, hasAi: !!p.ai, found: p.check !== 'corners', textOk: p.textOk, back: back || `/doc/${p.docId}`,
   }
 }
 export async function photoOf(d) {
@@ -68,6 +69,12 @@ export async function flatten(d) {
   }
 }
 
+// Is there any text on a new photo? It looks at the photo without a filter, because a filter can turn a wall into lines.
+export const findText = (d) => (d.text ||= (async () => {
+  const flat = await flatten(d)
+  return hasWords(await toBlob(shrink(flat, flat.width, flat.height, 1200), 0.92))
+})().catch(() => true))
+
 // The page in full size with one look, without the eraser. The last one is remembered.
 export async function fullLook(d, filter) {
   const flat = await flatten(d)
@@ -92,7 +99,9 @@ export async function saveDraft(d) {
     result, thumb,
     corners: d.corners, rotation: d.rotation, filter: d.filter, quality: d.quality, realShape: realShape(d),
     erase: d.erase?.length ? d.erase : undefined,
-    check: d.check, // what to look at again: 'corners' or 'blur'. Gone once the page is edited or retaken.
+    check: d.check, // what to look at again: 'corners', 'blur' or 'text'. Gone once the page is edited or retaken.
+    // 'found' = there is text, 'kept' = there is none and the user keeps it. Then "Scan with AI" does not ask again.
+    textOk: d.editing && d.textOk === 'found' && shapeChanged(d) ? undefined : d.textOk,
     w: done.width, h: done.height,
   })
 }
@@ -101,5 +110,9 @@ export async function saveDraft(d) {
 export async function quickSave(photo, extra) {
   const { corners, sure } = await findPaper(photo, photo.width, photo.height)
   const blurry = await isBlurry(photo, photo.width, photo.height, corners || WHOLE)
-  return saveDraft({ photo, corners: corners || WHOLE, check: !sure ? 'corners' : blurry ? 'blur' : undefined, rotation: 0, filter: filterPref.get(), quality: qualityPref.get(), flat: null, ...extra })
+  const d = { photo, corners: corners || WHOLE, rotation: 0, filter: filterPref.get(), quality: qualityPref.get(), flat: null, ...extra }
+  const unclear = sure && blurry // its text may be there, but cannot be seen
+  const text = unclear || await findText(d)
+  Object.assign(d, { check: !text ? 'text' : !sure ? 'corners' : blurry ? 'blur' : undefined, textOk: text && !unclear ? 'found' : undefined })
+  return saveDraft(d)
 }
