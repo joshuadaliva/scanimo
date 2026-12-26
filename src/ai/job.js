@@ -2,9 +2,8 @@
 // It lives outside the screens. It stops when the app is closed; pages that are finished are already saved.
 import { useSyncExternalStore } from 'react'
 import { db, saveAi } from '../db'
-import { readPhoto, shrink, straighten, toBlob } from '../cv'
 import { readPage } from './gemini'
-import { buildPage } from './build'
+import { buildPage, preparePage } from './builder'
 import { allText } from './layout'
 
 const AT_ONCE = 2
@@ -90,11 +89,7 @@ async function read(item, signal) {
   const page = await db.pages.get(item.id)
   if (signal.aborted) return
   if (!page) return drop(item) // deleted meanwhile
-  const photo = await readPhoto(page.result)
-  // The AI reads a tilted table wrong. The saved scan itself stays as it is.
-  const flat = await straighten(photo).catch(() => null)
-  const scan = flat && (await toBlob(flat, 0.92))
-  const jpg = await toBlob(shrink(flat || photo, photo.width, photo.height, 2200), 0.88)
+  const { scan, jpg } = await preparePage(page.result)
   if (signal.aborted) return
   set(item, { status: 'read' })
   const reply = await readPage(jpg, item.opts.model, signal)

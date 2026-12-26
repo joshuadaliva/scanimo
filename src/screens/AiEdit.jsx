@@ -3,11 +3,12 @@ import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, saveAi } from '../db'
 import { FONTS, allText, bounds, fold, parse, plain } from '../ai/layout'
+import { firstStop, headerStops, nearestStop, pageParts } from '../ai/parts'
 import { useZoom } from '../zoom'
 import AiPage, { useFonts } from '../components/AiPage'
 import RichText from '../components/RichText'
 import { Colors, Panel, Repeat, SizeBox, Tool } from '../components/edit'
-import { Icon, IconButton, Notice, Spinner } from '../components/ui'
+import { Button, Icon, IconButton, Notice, Spinner } from '../components/ui'
 
 const NAMES = { image: 'picture', line: 'line', box: 'box', text: 'text' }
 const RANK = { text: 0, image: 1, line: 2, box: 3 }
@@ -23,7 +24,8 @@ export default function AiEdit() {
 function Editor({ page }) {
   const go = useNavigate()
   const first = useSearchParams()[0].get('item')
-  const [past, setPast] = useState({ list: [page.ai.items], at: 0 }) // every version, for undo and redo
+  // Every version, for undo and redo. top = the line under the header, 0 = no header.
+  const [past, setPast] = useState(() => ({ list: [{ items: page.ai.items, top: pageParts(page.ai).top }], at: 0 }))
   const [pick, setPick] = useState(first)
   const [live, setLive] = useState(null) // { item, guides } while something is dragged
   const [open, setOpen] = useState(true) // the edit panel
@@ -35,7 +37,10 @@ function Editor({ page }) {
   const flushNow = useRef()
   const rich = useRef()
   const { W, H } = page.ai
-  const items = past.list[past.at]
+  const { items, top } = past.list[past.at]
+  const [onHead, setOnHead] = useState(false) // the header is picked
+  const [drag, setDrag] = useState(null) // where its line is while it is dragged
+  const line = drag ?? top
   const fonts = useFonts(items)
   const item = items.find((t) => t.id === pick)
   const text = item?.type === 'text' ? item : null
@@ -46,12 +51,15 @@ function Editor({ page }) {
     if (!w) return
     clearTimeout(w.timer)
     waiting.current = null
-    try { await saveAi(page.id, { ...page.ai, items: w.list }, allText(w.list)) } catch { setError('Your change could not be saved. This phone may be out of space.') }
+    try { await saveAi(page.id, { ...page.ai, items: w.now.items, ...withTop(w.now.top) }, allText(w.now.items)) } catch { setError('Your change could not be saved. This phone may be out of space.') }
   }
   flushNow.current = flush
-  const save = (list) => {
+  // What the user saw here is what Word gets, also when a word or a logo is gone now.
+  const touched = useRef(!!page.ai.parts?.fixed || top > 0)
+  const withTop = (to) => (touched.current ? { parts: { ...page.ai.parts, top: to, fixed: true } } : {})
+  const save = (now) => {
     clearTimeout(waiting.current?.timer)
-    waiting.current = { list, timer: setTimeout(() => flushNow.current(), 350) }
+    waiting.current = { now, timer: setTimeout(() => flushNow.current(), 350) }
   }
   useEffect(() => {
     const hide = () => { flushNow.current() }
@@ -60,7 +68,8 @@ function Editor({ page }) {
   }, [])
   const leave = async () => { await flush(); go(-1) }
 
-  function commit(next, key) {
+  const commit = (next, key) => keep({ items: next, top }, key)
+  function keep(next, key) {
     const now = Date.now()
     // Typing in the same text counts as one step.
     const join = key && last.current.key === key && now - last.current.time < 1500
@@ -89,9 +98,20 @@ function Editor({ page }) {
     zoom.show({ x: b.x * unit, y: b.y * unit, w: b.w * unit, h: b.h * unit })
   }, [pick, fonts > 0, zoom.w, zoom.box.h])
 
+  // The line jumps to the nearest place where it does not cut through anything.
+  const stops = onHead ? headerStops({ ...page.ai, items }) : []
+  const setTop = (y, key) => { touched.current = true; if (y !== top) keep({ items, top: y }, key) }
+  const pickHead = () => { setPick(null); setOnHead(true); setOpen(true) }
+  const addHead = () => { setTop(firstStop({ ...page.ai, items })); pickHead() }
+  const nextStop = (d) => { const to = d > 0 ? stops.find((s) => s > top + 0.1) : stops.findLast((s) => s < top - 0.1); if (to) setTop(to, 'head') }
+  useEffect(() => { if (onHead && !top) setOnHead(false) }, [top]) // undone
+  useEffect(() => { if (onHead && zoom.w) zoom.show({ x: 0, y: 0, w: 1, h: top * unit }) }, [onHead, zoom.box.h])
+
   const covers = (t, p, slack) => { const b = bounds(t); return p.x > b.x - slack && p.x < b.x + b.w + slack && p.y > b.y - slack && p.y < b.y + b.h + slack }
-  function tap(at) {
+  function tap(at, e) {
     if (!fonts) return
+    if (e.target.closest('[data-head]')) return pickHead()
+    setOnHead(false)
     const p = { x: at.x / unit, y: at.y / unit }
     const found = items.filter((t) => covers(t, p, 8 * px)).reverse().sort((a, b) => RANK[a.type] - RANK[b.type])
     // Tapping again picks what lies under it, such as a signature under a name.
@@ -101,8 +121,15 @@ function Editor({ page }) {
 
   // One finger on the picked item or its handles moves it. Anywhere else moves the page.
   function grab(e) {
-    if (!item || !fonts) return null
     const grip = e.target.closest('[data-grip]')?.dataset.grip
+    if (grip === 'head') {
+      let y = top
+      return {
+        move({ dy }) { y = Math.max(0, Math.min(stops.at(-1) ?? 0, top + dy * px)); setDrag(y) },
+        end(done) { setDrag(null); if (done && stops.length) setTop(nearestStop(stops, y)) },
+      }
+    }
+    if (!item || !fonts) return null
     const at = zoom.inside(e)
     // An item bigger than the view, when zoomed in, only moves by its handle. Otherwise the page could not be moved.
     const inView = zoom.x + b.x / px > -4 && zoom.y + b.y / px > -4 && right < zoom.box.w + 4 && bottom < zoom.box.h + 4
@@ -147,6 +174,7 @@ function Editor({ page }) {
   }
   const keys = (e) => {
     zoom.area.onKeyDown(e)
+    if (onHead && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && (e.target === e.currentTarget || e.target.closest('[data-grip=head]'))) { e.preventDefault(); return nextStop(e.key === 'ArrowDown' ? 1 : -1) }
     if (e.target !== e.currentTarget || !item) return
     const d = { ArrowLeft: [-0.5, 0], ArrowRight: [0.5, 0], ArrowUp: [0, -0.5], ArrowDown: [0, 0.5] }[e.key]
     if (d) { e.preventDefault(); nudge(...d) }
@@ -160,7 +188,7 @@ function Editor({ page }) {
   const bottom = b && zoom.y + (b.y + b.h) / px
   const reach = (v, room) => Math.min(room - 26, Math.max(26, v)) - 24 // handles stay reachable at the edge
   const styles = wordStyle || text || {}
-  const title = text ? plain(text.text).replace(/\s+/g, ' ') : item ? NAMES[item.type].replace(/^./, (c) => c.toUpperCase()) : 'Tap a text to edit it'
+  const title = text ? plain(text.text).replace(/\s+/g, ' ') : item ? NAMES[item.type].replace(/^./, (c) => c.toUpperCase()) : onHead ? 'Header' : 'Tap a text to edit it'
 
   return (
     <div className="flex h-dvh touch-pan-x touch-pan-y flex-col overflow-hidden">
@@ -177,12 +205,29 @@ function Editor({ page }) {
           <>
             <div {...zoom.content} className="bg-white shadow-[0_8px_28px_rgba(18,25,43,0.14)]">
               <AiPage ai={{ ...page.ai, items: shown }} stamp={fonts} role="img" aria-label="AI page">
+                {line > 0 && (
+                  <g pointerEvents="none">
+                    <rect width={W} height={line} fill="#2340E0" opacity={onHead ? 0.1 : 0.06} />
+                    <line x2={W} y1={line} y2={line} stroke="#2340E0" strokeWidth={(onHead ? 2.5 : 1.5) * px} strokeDasharray={`${7 * px} ${5 * px}`} />
+                  </g>
+                )}
                 {live?.guides.map((g, i) => (
                   <line key={i} x1={g.x ?? 0} x2={g.x ?? W} y1={g.y ?? 0} y2={g.y ?? H} stroke="#E0218A" strokeWidth={1.5 * px} strokeDasharray={`${6 * px} ${4 * px}`} />
                 ))}
                 {b && <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="none" stroke="#2340E0" strokeWidth={2 * px} />}
               </AiPage>
+              {line > 0 && (
+                <button type="button" data-head onClick={(e) => { if (e.detail === 0) pickHead() /* keyboard */ }} aria-pressed={onHead} style={{ transform: `scale(${1 / zoom.k})` }} className="absolute top-0 left-0 flex h-11 origin-top-left items-start pr-3">
+                  <span className="rounded-br-[10px] bg-pen px-2.5 py-1 text-xs font-bold text-white">Header</span>
+                </button>
+              )}
             </div>
+            {onHead && line > 0 && (
+              <span data-grip="head" role="slider" tabIndex={0} aria-label="End of the header" aria-orientation="vertical" aria-valuemin={0} aria-valuemax={Math.round(stops.at(-1) || 0)} aria-valuenow={Math.round(line)}
+                className="absolute flex size-14 cursor-ns-resize items-center justify-center" style={{ left: Math.min(zoom.box.w, zoom.x + W / px) - 66, top: Math.min(zoom.box.h - 24, Math.max(24, zoom.y + line / px)) - 28 }}>
+                <span className="flex size-9 items-center justify-center rounded-full border-2 border-white bg-pen text-white shadow-lg"><Icon name="updown" size={18} /></span>
+              </span>
+            )}
             {b && (
               <span data-grip="move" title="Drag to move" className="absolute flex size-12 cursor-move items-center justify-center"
                 style={{ left: reach(zoom.x + (b.x + b.w / 2) / px, zoom.box.w), top: reach(bottom + 24, zoom.box.h) }}>
@@ -199,7 +244,22 @@ function Editor({ page }) {
       </div>
 
       <Panel open={open} setOpen={setOpen} title={title}>
-        {!item && <p className="py-3 text-center text-[15px] text-muted">Tap a text to edit it. Pinch the page to zoom.</p>}
+        {!item && onHead && (
+          <>
+            <h2 className="text-lg font-bold">Header</h2>
+            <p className="text-[15px] text-muted">Everything above the line goes in the header of your Word file. Drag the line to change it.</p>
+            <div className="flex gap-2.5 pt-1.5 pb-1">
+              <Button look="plain" className="flex-1" onClick={() => { setTop(0); setOnHead(false) }}>No header</Button>
+              <Button className="flex-1" onClick={() => setOnHead(false)}>OK</Button>
+            </div>
+          </>
+        )}
+        {!item && !onHead && (
+          <>
+            <p className="py-3 text-center text-[15px] text-muted">{top ? <>Tap a text to edit it. Tap <b className="text-accent">Header</b> to change what is in it.</> : 'Tap a text to edit it. Pinch the page to zoom.'}</p>
+            {!top && fonts > 0 && headerStops({ ...page.ai, items }).length > 0 && <Button icon="plus" className="bg-tint! text-accent!" onClick={addHead}>Add header</Button>}
+          </>
+        )}
         {item && (
           <>
             <div className="flex items-start gap-2">

@@ -9,9 +9,10 @@ const next = (top, score) => {
   return { x: right ? FIELD - top.w : 0, w: top.w, dir: right ? -1 : 1 }
 }
 // stack: the sheets from bottom to top, { x, w }. moving: the one to drop. off: the piece that was cut off last.
+// row: how many drops in a row were exactly right.
 export function newGame() {
   const base = { x: (FIELD - FIRST) / 2, w: FIRST }
-  return { stack: [base], moving: next(base, 0), score: 0, over: false, off: null, exact: false }
+  return { stack: [base], moving: next(base, 0), score: 0, over: false, off: null, exact: false, row: 0 }
 }
 export function move(game, seconds) {
   if (game.over) return game
@@ -26,11 +27,11 @@ export function drop(game) {
   const top = game.stack.at(-1), m = game.moving
   const exact = Math.abs(m.x - top.x) <= CLOSE
   const x0 = Math.max(m.x, top.x), x1 = Math.min(m.x + m.w, top.x + top.w)
-  if (!exact && x1 - x0 < 0.5) return { ...game, over: true, off: { x: m.x, w: m.w }, exact: false }
+  if (!exact && x1 - x0 < 0.5) return { ...game, over: true, off: { x: m.x, w: m.w }, exact: false, row: 0 }
   const sheet = exact ? { x: top.x, w: top.w } : { x: x0, w: x1 - x0 }
   const off = exact ? null : m.x < top.x ? { x: m.x, w: top.x - m.x } : { x: x1, w: m.x + m.w - x1 }
   const score = game.score + 1
-  return { stack: [...game.stack, sheet], moving: next(sheet, score), score, over: false, off, exact }
+  return { stack: [...game.stack, sheet], moving: next(sheet, score), score, over: false, off, exact, row: exact ? game.row + 1 : 0 }
 }
 
 const KEY = 'stack-best'

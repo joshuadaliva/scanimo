@@ -5,8 +5,9 @@ import { cancel, retry, skipFailed, summary, useJob } from '../ai/job'
 import { skipNote } from '../ai/skipped'
 import { db } from '../db'
 import { PAPERS, getModel, getModels, setModel } from '../prefs'
+import { play as sound, setSound, soundOn, wake } from '../sound'
 import PaperStack from '../components/PaperStack'
-import { BlobImage, Button, Icon, Select, Spinner, TopBar } from '../components/ui'
+import { BlobImage, Button, Icon, IconButton, OFF, Select, Spinner, TopBar } from '../components/ui'
 
 const STEPS = ['prep', 'read', 'build']
 const SAY = { wait: 'Waiting', prep: 'Getting the page ready', read: 'Gemini is reading it', build: 'Building the page', done: 'Ready to check', empty: 'No text on this page', skipped: 'Skipped', failed: 'Not finished' }
@@ -45,7 +46,7 @@ export default function AiRun() {
   const left = [...s.failed, ...s.open].map((i) => i.id)
   const ready = s.total - s.open.length - s.failed.length
   const playButton = !stuck && !s.finished && (
-    <button type="button" onClick={() => setPlay(true)} className="flex h-12 shrink-0 items-center gap-2.5 self-center rounded-2xl bg-tint px-5.5 text-[15px] font-bold text-accent"><Icon name="play" size={18} />Play while you wait</button>
+    <button type="button" onClick={() => { wake(); setPlay(true) }} className="flex h-12 shrink-0 items-center gap-2.5 self-center rounded-2xl bg-tint px-5.5 text-[15px] font-bold text-accent"><Icon name="play" size={18} />Play while you wait</button>
   )
   if (play) return <Game s={s} one={one} stuck={stuck} onBack={() => setPlay(false)} />
 
@@ -128,12 +129,15 @@ export default function AiRun() {
 // The game, with the progress of the scan below it. When the pages are ready, the user decides when to go on.
 function Game({ s, one, stuck, onBack }) {
   const done = s.finished || stuck
+  const [loud, setLoud] = useState(soundOn)
   const [armed, setArmed] = useState(false) // a tap that was meant for the game must not press the new button
   useEffect(() => {
     if (!done) return setArmed(false)
-    const t = setTimeout(() => setArmed(true), 600)
+    const t = setTimeout(() => setArmed(true), 300)
     return () => clearTimeout(t)
   }, [done])
+  useEffect(() => { if (s.finished && s.done.length) sound('ready') }, [s.finished])
+  const turn = () => { setSound(!loud); setLoud(!loud); wake(); if (!loud) sound('drop') }
   const n = one ? one.n : 0
   const count = s.done.length
   const text = stuck ? (s.failed.length === 1 ? `Page ${s.failed[0].n} was not finished` : `${s.failed.length} pages were not finished`)
@@ -141,12 +145,13 @@ function Game({ s, one, stuck, onBack }) {
       : !one ? `${s.total - s.open.length - s.failed.length} of ${s.total} pages ready` : { wait: `Page ${n} is waiting`, prep: `Getting page ${n} ready`, read: `Gemini is reading page ${n}`, build: `Building page ${n}` }[one.status]
   return (
     <div className="flex h-dvh flex-col">
-      <TopBar title="Paper Stack" onBack={onBack} />
+      <TopBar title="Paper Stack" onBack={onBack}><IconButton icon={loud ? 'sound' : 'mute'} label="Sound" aria-pressed={loud} onClick={turn} className={loud ? 'bg-tint text-accent' : 'text-muted'} /></TopBar>
       <PaperStack />
       <div className="safe-bottom shrink-0 rounded-t-[28px] bg-surface px-5 pt-5">
         <div className="mx-auto flex max-w-xl flex-col gap-4">
-          <p role="status" className={`flex items-center gap-3 font-bold ${done ? 'text-base' : 'text-[15px]'}`}>{stuck || (s.finished && !count) ? <Icon name="alert" size={26} className="text-danger" /> : done ? <Tick /> : <Spinner size={26} />}{text}</p>
-          {done && <Button disabled={!armed} onClick={onBack}>{stuck ? 'See why' : !count ? 'Go back' : count === 1 ? 'Check page' : 'Check pages'}</Button>}
+          <p role="status" className="flex items-center gap-3 text-[15px] font-bold">{stuck || (s.finished && !count) ? <Icon name="alert" size={26} className="text-danger" /> : done ? <Tick /> : <Spinner size={26} />}{text}</p>
+          {/* Always there, so nothing on the screen moves when the page is ready */}
+          <Button disabled={!armed} className={armed ? '' : `${OFF} opacity-100!`} onClick={onBack}>{stuck ? 'See why' : s.finished && !count ? 'Go back' : (s.finished ? count : s.total) === 1 ? 'Check page' : 'Check pages'}</Button>
         </div>
       </div>
     </div>

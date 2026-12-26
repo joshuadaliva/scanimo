@@ -3,8 +3,8 @@ import { useSyncExternalStore } from 'react'
 
 // For every update: raise "version" in package.json and here, and write what changed, in short plain words.
 export const RELEASE = {
-  version: '3.5.0',
-  notes: ['Colors match your scan and are stronger', 'Headers go in the real header in Word', 'Play Paper Stack while the AI reads'],
+  version: '3.6.0',
+  notes: ['See and change the Word header on the Edit page', 'Finds headers much better', 'Paper Stack has sounds and no longer freezes'],
 }
 export const versionName = RELEASE.version.replace(/\.0$/, '')
 /* global __BUILT__ */

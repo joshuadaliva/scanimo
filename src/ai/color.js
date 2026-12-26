@@ -3,6 +3,27 @@
 
 const lum = (r, g, b) => 0.3 * r + 0.59 * g + 0.11 * b
 const median = (list) => { const s = [...list].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0 }
+// The middle of the brightest part (0..1) of a list of numbers. Typed numbers sort many times faster than a plain list.
+const middleOfTop = (list, part) => { const s = list.slice().sort(), n = Math.ceil(s.length * part); return n ? s[s.length - n + (n >> 1)] : 0 }
+// The middle value of one color channel. pixels: where each pixel starts in d.
+const channel = (d, pixels, c) => {
+  const count = new Uint32Array(256)
+  for (let k = 0; k < pixels.length; k++) count[d[pixels[k] + c]]++
+  for (let v = 0, n = 0, half = pixels.length >> 1; v < 256; v++) if ((n += count[v]) > half) return v
+  return 0
+}
+// Up to about “most” pixels of an area, spread evenly, and the brightest part of them.
+function brightest({ data: d, width: w, height: h }, most, part) {
+  const step = Math.max(1, Math.floor((w * h) / most)), n = Math.ceil((w * h) / step)
+  const all = new Uint32Array(n), light = new Float64Array(n)
+  for (let k = 0; k < n; k++) { const i = (all[k] = k * step * 4); light[k] = lum(d[i], d[i + 1], d[i + 2]) }
+  const take = Math.ceil(n * part), edge = n ? light.slice().sort()[n - take] : 0
+  let above = 0
+  for (let k = 0; k < n; k++) if (light[k] > edge) above++
+  const top = new Uint32Array(take)
+  for (let k = 0, at = 0, same = take - above; k < n; k++) if (light[k] > edge || (light[k] === edge && same-- > 0)) top[at++] = all[k]
+  return { all, top }
+}
 const limit = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
 const toHex = (rgb) => `#${rgb.map((v) => Math.round(limit(v, 0, 255)).toString(16).padStart(2, '0')).join('')}`
 const size = (v) => Math.hypot(...v)
@@ -20,14 +41,16 @@ export function readInk({ data: d, width: w, height: h }, skip = []) {
     for (let y = 0; y < h; y++) for (let x = x0; x < x1; x++) {
       const i = (y * w + x) * 4, at = y * (x1 - x0) + x - x0
       light[at] = lum(d[i], d[i + 1], d[i + 2])
-      if (skip.some((a) => x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1)) off[at] = 1
+      if (skip.length && skip.some((a) => x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1)) off[at] = 1
     }
-    const left = [...light.keys()].filter((i) => !off[i])
-    if (left.length < n * 0.3) continue
+    let left = new Uint32Array(n), some = 0
+    for (let i = 0; i < n; i++) if (!off[i]) left[some++] = i
+    left = left.subarray(0, some)
+    if (some < n * 0.3) continue
     // The paper right here: a shadow or a colored cell is not part of the ink.
-    const edge = median(left.map((i) => light[i]).sort((a, b) => b - a).slice(0, Math.ceil(left.length * 0.45)))
-    const around = left.filter((i) => Math.abs(light[i] - edge) < 10)
-    const paper = [0, 1, 2].map((c) => median(around.map((i) => d[(Math.floor(i / (x1 - x0)) * w + x0 + (i % (x1 - x0))) * 4 + c])))
+    const edge = middleOfTop(Float32Array.from(left, (i) => light[i]), 0.45)
+    const around = left.filter((i) => Math.abs(light[i] - edge) < 10).map((i) => (Math.floor(i / (x1 - x0)) * w + x0 + (i % (x1 - x0))) * 4)
+    const paper = [0, 1, 2].map((c) => channel(d, around, c))
     const base = lum(...paper)
     if (base < 110) return null // light words on a dark area
     const inky = new Uint8Array(n)
@@ -113,30 +136,23 @@ export function wordColors(texts) {
 
 // The color of an area behind its words. paper = [r, g, b] of the white paper. Gives { color, clear }:
 // clear = without doubt a colored area. Gives null when it is as white as the paper.
-export function areaColor({ data: d, width: w, height: h }, paper = [255, 255, 255]) {
-  const list = []
-  for (let i = 0, step = Math.max(1, Math.floor((w * h) / 6000)); i < w * h; i += step) list.push(i * 4)
-  if (list.length < 12) return null
-  const light = (i) => lum(d[i], d[i + 1], d[i + 2])
-  list.sort((a, b) => light(b) - light(a))
-  const most = list.slice(0, Math.ceil(list.length * 0.55))
-  const raw = [0, 1, 2].map((c) => median(most.map((i) => d[i + c])))
+export function areaColor(img, paper = [255, 255, 255]) {
+  const d = img.data, { all, top } = brightest(img, 6000, 0.55)
+  if (all.length < 12) return null
+  const raw = [0, 1, 2].map((c) => channel(d, top, c))
   const rgb = raw.map((v, c) => Math.min(1, v / Math.max(60, paper[c])))
   const hi = Math.max(...rgb), lo = Math.min(...rgb), s = hi ? (hi - lo) / hi : 0
   if (s < 0.09 && hi > 0.95) return null
-  const same = list.filter((i) => [0, 1, 2].every((c) => Math.abs(d[i + c] - raw[c]) < 38)).length / list.length
+  const same = all.filter((i) => Math.abs(d[i] - raw[0]) < 38 && Math.abs(d[i + 1] - raw[1]) < 38 && Math.abs(d[i + 2] - raw[2]) < 38).length / all.length
   if (s < 0.09) return { color: toHex(Array(3).fill(((hi + lo) / 2) * 255)), clear: false }
   // A photo makes colors a bit darker and duller than they are.
   const v = Math.min(1, hi * 1.06), t = Math.min(1, s * 1.15)
   return { color: toHex(rgb.map((c) => 255 * v * (1 - (t * (hi - c)) / (hi - lo)))), clear: s > 0.13 && same > 0.5 }
 }
 // The white of the paper: what most of the page looks like, without its darkest parts
-export function paperColor({ data: d, width: w, height: h }) {
-  const list = []
-  for (let i = 0, step = Math.max(1, Math.floor((w * h) / 20000)); i < w * h; i += step) list.push(i * 4)
-  list.sort((a, b) => lum(d[b], d[b + 1], d[b + 2]) - lum(d[a], d[a + 1], d[a + 2]))
-  const most = list.slice(0, Math.ceil(list.length * 0.6))
-  return [0, 1, 2].map((c) => median(most.map((i) => d[i + c])))
+export function paperColor(img) {
+  const { top } = brightest(img, 20000, 0.6)
+  return [0, 1, 2].map((c) => channel(img.data, top, c))
 }
 
 // Makes the colors of a logo a bit stronger. Black, gray and white stay as they are.
@@ -154,7 +170,7 @@ export function vivid({ data: d }, k = 1.3) {
 export function linesIn({ data: d, width: w, height: h }) {
   const light = new Float32Array(w * h)
   for (let i = 0; i < w * h; i++) light[i] = lum(d[i * 4], d[i * 4 + 1], d[i * 4 + 2])
-  const paper = median([...light].sort((a, b) => b - a).slice(0, Math.ceil(light.length * 0.5)))
+  const paper = middleOfTop(light, 0.5)
   const on = (x, y) => light[y * w + x] < paper * 0.72
   const rows = Array.from({ length: h }, (_, y) => { let n = 0; for (let x = 0; x < w; x++) n += on(x, y); return n > w * 0.9 ? 0 : n })
   const least = Math.max(1, median(rows.filter(Boolean)) * 0.12)

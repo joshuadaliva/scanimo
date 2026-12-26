@@ -22,6 +22,13 @@ test('exactly on top: the sheet keeps its width', () => {
   expect(g).toMatchObject({ score: 1, exact: true, off: null })
   expect(top(g)).toEqual({ x: 21, w: 58 })
 })
+test('exact drops in a row are counted, one cut or a miss starts again', () => {
+  let g = newGame()
+  for (let i = 1; i < 4; i++) { g = drop(at(g, 21)); expect(g.row).toBe(i) }
+  g = drop(at(g, 25)); expect(g.row).toBe(0)
+  g = drop(at(g, 25)); expect(g.row).toBe(1)
+  expect(drop({ ...at(g, 0), stack: [{ x: 90, w: 5 }] }).row).toBe(0)
+})
 test('too far right or left: that part is cut off', () => {
   const r = drop(at(newGame(), 31)), l = drop(at(newGame(), 11))
   expect(top(r)).toEqual({ x: 31, w: 48 }); expect(r.off).toEqual({ x: 79, w: 10 }); expect(r.moving.w).toBe(48)
