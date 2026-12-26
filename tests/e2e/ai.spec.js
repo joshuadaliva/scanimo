@@ -43,7 +43,7 @@ test('keep using the app: the scan goes on and says when it is ready', async ({ 
   await start(page, docId, 2)
   await button(page, 'Keep using app').click()
   await expect(button(page, 'Scanning with AI: 0 of 2 done')).toHaveText('0/2')
-  await button(page, 'Open page 2').click() // look at another page meanwhile
+  await page.goto(`/#/view/${ids[1]}`) // look at another page meanwhile
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Page 2 of 2')
   await expect.poll(async () => !!(await readDb(page, ids[1])).ai, { timeout: 15000 }).toBe(true)
   await button(page, 'Back').click()

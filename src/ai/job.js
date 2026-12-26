@@ -43,6 +43,10 @@ export function summary({ items, stopped }) {
 
 const fresher = () => { lanes = AT_ONCE; tried = 0; emit({ rest: 0 }) }
 
+// The pages that are being read, or are next. They cannot be changed meanwhile.
+export const readingIn = (job) => { const s = summary(job); return new Set(s.active ? s.open.map((i) => i.id) : []) }
+export const useReading = () => readingIn(useJob())
+
 let last = 0
 // pages: [{ id, n }]. n = its number in the scan. opts: { paper, model, matchFonts, keepImages }
 export function addPages(docId, pages, opts) {
@@ -62,6 +66,20 @@ export function cancel() {
   fresher()
   emit({ items: [], stopped: false })
   all.forEach((c) => c.stop.abort(new DOMException('Stopped', 'AbortError')))
+}
+// Takes some pages out of the scan. The others go on.
+export function stopPages(ids) {
+  const mine = state.items.filter((i) => ids.includes(i.id))
+  if (!mine.length) return
+  if (mine.length === state.items.length) return cancel()
+  emit({ items: state.items.filter((i) => !mine.includes(i)) })
+  for (const i of mine) {
+    const c = running.get(i.key)
+    running.delete(i.key)
+    prepared.delete(i.key)
+    c?.stop.abort(new DOMException('Stopped', 'AbortError'))
+  }
+  pump()
 }
 export function retry(model) {
   fresher()
@@ -113,6 +131,7 @@ async function read(item, signal) {
   set(item, { status: 'build' })
   const ai = await buildPage(reply, scan ? { ...page, result: scan } : page, item.opts)
   if (scan) ai.scan = scan // what the AI saw, to compare with
+  ai.made = Date.now() // tells this AI page from an older one
   if (signal.aborted) return
   const now = await db.pages.get(item.id)
   if (signal.aborted) return

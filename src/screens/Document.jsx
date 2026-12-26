@@ -7,10 +7,11 @@ import { CSS } from '@dnd-kit/utilities'
 import { db, deleteDoc, deletePages, pagesOf, reorderPages, updateDoc } from '../db'
 import { getDraft, openPage } from '../draft'
 import { Mark, SelectHeader, useSelection } from '../select'
+import { stopPages, useJob, useReading } from '../ai/job'
 import { keyWorks } from '../prefs'
 import AiButton, { useAiButton } from '../components/AiButton'
 import ExportSheet from '../components/ExportSheet'
-import { AiTag, BlobImage, Button, ConfirmSheet, Icon, IconButton, KeyNotice, MenuItem, NameSheet, Notice, OFF, Sheet, TopBar } from '../components/ui'
+import { AiTag, BlobImage, Button, ConfirmSheet, Icon, IconButton, KeyNotice, MenuItem, NameSheet, Notice, OFF, ReadingNote, Sheet, Spinner, TopBar } from '../components/ui'
 
 export default function Document() {
   const id = Number(useParams().id)
@@ -21,6 +22,8 @@ export default function Document() {
   const [note, setNote] = useState(useLocation().state?.note) // pages the AI scan skipped
   const sel = useSelection()
   const working = useAiButton()
+  const reading = useReading()
+  const { items: queue } = useJob()
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 280, tolerance: 8 } }),
@@ -38,6 +41,10 @@ export default function Document() {
   const page = pages[at]
   const chosen = ids.filter((x) => sel.ids.includes(x))
   const aiReady = keyWorks()
+  const run = `/ai/${id}/run`
+  const locked = page && reading.has(page.id)
+  // Nothing left to scan: then the button shows how the scan is doing.
+  const allSent = sel.on ? chosen.length > 0 && chosen.every((x) => reading.has(x)) : pages.some((p) => reading.has(p.id)) && !pages.some((p) => !p.ai && !reading.has(p.id))
   const aiPath = `/ai/${id}${sel.on ? `?pages=${chosen.join()}` : ''}`
 
   const arrange = (from, to) => {
@@ -54,6 +61,7 @@ export default function Document() {
   const remove = async (list) => {
     close()
     if (sel.on) sel.stop()
+    stopPages(list)
     if (list.length === ids.length) await deleteDoc(id)
     else await deletePages(id, list)
   }
@@ -74,7 +82,7 @@ export default function Document() {
           }}>
           <SortableContext items={ids} strategy={rectSortingStrategy}>
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-4 gap-y-2">
-              {pages.map((p, i) => <PageCard key={p.id} page={p} n={i + 1} mark={sel.on ? chosen.includes(p.id) : null} onOpen={() => (sel.on ? sel.toggle(p.id) : p.check === 'blur' ? setSheet({ kind: 'blur', pageId: p.id }) : p.check ? edit(p, i + 1) : go(`/view/${p.id}`))} onMenu={() => setSheet({ kind: 'page', pageId: p.id })} />)}
+              {pages.map((p, i) => <PageCard key={p.id} page={p} n={i + 1} mark={sel.on ? chosen.includes(p.id) : null} reading={reading.has(p.id) && (queue.find((q) => q.id === p.id && q.status === 'wait') ? 'Waiting for AI' : 'AI is reading it')} onOpen={() => (sel.on ? sel.toggle(p.id) : reading.has(p.id) ? go(run) : p.check === 'blur' ? setSheet({ kind: 'blur', pageId: p.id }) : p.check ? edit(p, i + 1) : go(`/view/${p.id}`))} onMenu={() => setSheet({ kind: 'page', pageId: p.id })} />)}
               <li hidden={sel.on}>
                 <button type="button" onClick={() => go(`/camera?doc=${id}`)}
                   className="flex min-h-38 w-full flex-col items-center justify-center gap-2 rounded-[14px] border-2 border-dashed border-edge text-[15px] font-bold">
@@ -90,7 +98,7 @@ export default function Document() {
         {!sel.on && <AiButton className="absolute bottom-full mb-4" />}
         {!aiReady && <div className="mx-auto mb-3 max-w-xl"><KeyNotice from={sel.on && chosen.length ? aiPath : `/doc/${id}`} /></div>}
         <div className={`mx-auto flex max-w-xl ${sel.on ? 'gap-2' : 'gap-2.5'}`}>
-          <Button icon="marker" look="marker" className={`${sel.on ? 'flex-[1.4] gap-1.5 px-2 text-[15px]' : 'flex-[1.4]'} ${aiReady ? '' : OFF}`} disabled={!aiReady || (sel.on ? !chosen.length : !pages.length)} onClick={() => go(aiPath)}>Scan with AI</Button>
+          <Button icon="marker" look="marker" className={`${sel.on ? 'flex-[1.4] gap-1.5 px-2 text-[15px]' : 'flex-[1.4]'} ${aiReady ? '' : OFF}`} disabled={!aiReady || (sel.on ? !chosen.length : !pages.length)} onClick={() => go(allSent ? run : aiPath)}>{allSent ? 'See progress' : 'Scan with AI'}</Button>
           <Button icon="share" className={sel.on ? 'flex-1 gap-1.5 px-2 text-[15px]' : 'flex-1'} disabled={sel.on ? !chosen.length : !pages.length} onClick={() => setSheet({ kind: 'export', chosen: sel.on ? chosen : ids })}>Export</Button>
           {sel.on && <IconButton icon="trash" label="Delete selected pages" disabled={!chosen.length} className="h-14 w-12 bg-[#b42318] text-white" onClick={() => setSheet({ kind: 'deleteMany' })} />}
         </div>
@@ -102,15 +110,17 @@ export default function Document() {
       )}
       {sheet?.kind === 'page' && page && (
         <Sheet title={`Page ${at + 1}`} onClose={close}>
+          {locked && <ReadingNote />}
           <div>
             {!sel.on && <MenuItem icon="select" onClick={() => { close(); sel.toggle(page.id) }}>Select</MenuItem>}
-            {page.ai
+            {locked && <><MenuItem icon="spark" onClick={() => go(run)}>See AI progress</MenuItem><MenuItem icon="stop" onClick={() => { close(); stopPages([page.id]) }}>Stop the AI scan</MenuItem></>}
+            {!locked && (page.ai
               ? <MenuItem icon="marker" onClick={() => go(`/compare/${page.id}`)}>Open AI page</MenuItem>
-              : <MenuItem icon="marker" disabled={!aiReady} onClick={() => go(`/ai/${id}?pages=${page.id}`)}>Scan this page with AI</MenuItem>}
-            <MenuItem icon="share" onClick={() => setSheet({ kind: 'export', chosen: [page.id] })}>Export this page</MenuItem>
-            <MenuItem icon="eraser" onClick={() => edit(page, at + 1, true)}>Erase marks</MenuItem>
-            <MenuItem icon="crop" onClick={() => edit(page, at + 1)}>Edit corners, filter or rotation</MenuItem>
-            <MenuItem icon="camera" onClick={() => go(`/camera?doc=${id}&page=${page.id}`)}>{page.ai ? 'Retake (removes the AI page)' : 'Retake'}</MenuItem>
+              : <MenuItem icon="marker" disabled={!aiReady} onClick={() => go(`/ai/${id}?pages=${page.id}`)}>Scan this page with AI</MenuItem>)}
+            <MenuItem icon="share" disabled={locked} onClick={() => setSheet({ kind: 'export', chosen: [page.id] })}>Export this page</MenuItem>
+            <MenuItem icon="eraser" disabled={locked} onClick={() => edit(page, at + 1, true)}>Erase marks</MenuItem>
+            <MenuItem icon="crop" disabled={locked} onClick={() => edit(page, at + 1)}>Edit corners, filter or rotation</MenuItem>
+            <MenuItem icon="camera" disabled={locked} onClick={() => go(`/camera?doc=${id}&page=${page.id}`)}>{page.ai ? 'Retake (removes the AI page)' : 'Retake'}</MenuItem>
             <MenuItem icon="prev" disabled={at === 0} onClick={() => { arrange(at, at - 1); close() }}>Move earlier</MenuItem>
             <MenuItem icon="next" disabled={at === pages.length - 1} onClick={() => { arrange(at, at + 1); close() }}>Move later</MenuItem>
             <MenuItem icon="trash" danger onClick={() => setSheet({ kind: 'delete', pageId: page.id })}>Delete page</MenuItem>
@@ -141,15 +151,16 @@ export default function Document() {
 
 const CHECK = { corners: 'Check corners', blur: 'Looks blurry' }
 
-function PageCard({ page, n, mark, onOpen, onMenu }) {
+function PageCard({ page, n, mark, reading, onOpen, onMenu }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: page.id })
   return (
     <li ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }} className={`flex flex-col gap-1 ${isDragging ? 'relative z-10 opacity-90' : ''}`}>
-      <button type="button" ref={setActivatorNodeRef} {...attributes} {...listeners} onClick={onOpen} aria-label={`${mark === null ? 'Open' : 'Select'} page ${n}${page.check ? `. ${CHECK[page.check]}` : ''}`} aria-pressed={mark === null ? undefined : mark}
+      <button type="button" ref={setActivatorNodeRef} {...attributes} {...listeners} onClick={onOpen} aria-label={`${mark === null ? 'Open' : 'Select'} page ${n}${reading ? `. ${reading}` : page.check ? `. ${CHECK[page.check]}` : ''}`} aria-pressed={mark === null ? undefined : mark}
         className={`relative flex aspect-[1/1.414] w-full touch-manipulation items-center justify-center overflow-hidden bg-mat shadow-[0_4px_16px_rgba(18,25,43,0.12)] select-none [-webkit-touch-callout:none] ${mark ? 'ring-4 ring-accent' : ''}`}>
         <BlobImage blob={page.thumb} alt="" className="pointer-events-none size-full object-contain" />
-        {page.ai && <AiTag className="absolute bottom-2 left-2" />}
-        {page.check && mark === null && <span className="absolute inset-x-2 top-2 flex items-center justify-center gap-1.5 rounded-lg bg-marker px-2 py-1.5 text-[13px] font-bold text-[#12192b]"><Icon name="alert" size={16} />{CHECK[page.check]}</span>}
+        {reading && <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#0c111d]/62 text-sm font-bold text-white"><Spinner size={28} />{reading}</span>}
+        {page.ai && !reading && <AiTag className="absolute bottom-2 left-2" />}
+        {page.check && !reading && mark === null && <span className="absolute inset-x-2 top-2 flex items-center justify-center gap-1.5 rounded-lg bg-marker px-2 py-1.5 text-[13px] font-bold text-[#12192b]"><Icon name="alert" size={16} />{CHECK[page.check]}</span>}
         {mark !== null && <Mark on={mark} />}
       </button>
       <div className="flex items-center justify-between text-sm font-bold">

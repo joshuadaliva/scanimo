@@ -1,5 +1,5 @@
 // Talks to Google Gemini straight from the phone, with the user's own key.
-import { getKey, setKeyWorks } from '../prefs'
+import { canRead, getKey, setKeyWorks } from '../prefs'
 
 const API = 'https://generativelanguage.googleapis.com/v1beta'
 
@@ -58,14 +58,12 @@ async function ask(path, { body, signal, key = getKey() } = {}) {
   return data
 }
 
-// Models that can read a picture and answer in text.
-const SKIP = /image|tts|audio|live|embedding|robotics|computer|research|omni|veo|lyria|learnlm|customtools/
 export async function listModels(key) {
   const data = await ask('models?pageSize=1000', { key, signal: AbortSignal.timeout(20000) })
   return (data.models || [])
     .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
     .map((m) => m.name.replace('models/', ''))
-    .filter((n) => n.startsWith('gemini') && !SKIP.test(n))
+    .filter((n) => n.startsWith('gemini') && canRead(n))
     .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
 }
 

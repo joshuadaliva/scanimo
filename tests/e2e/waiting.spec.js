@@ -32,6 +32,15 @@ const draw = (page, ...kinds) => page.evaluate(async (kinds) => {
     white: (g) => { g.fillStyle = '#123'; g.fillRect(0, 0, 900, 1270); for (let i = 0; i < 9; i++) line(g, 200 + i * 60, 32, '#fff') },
     shade: (g) => { DRAW.text(g); const s = g.createLinearGradient(0, 0, 900, 1270); s.addColorStop(0, 'rgba(0,0,0,0)'); s.addColorStop(1, 'rgba(0,0,0,.7)'); g.fillStyle = s; g.fillRect(0, 0, 900, 1270) },
     empty: () => {},
+    // A floor with a flower pattern: many small leaves anywhere, and a few that happen to stand in a line
+    floor: (g) => {
+      let s = 11; const r = () => (s = (s * 16807) % 2147483647) / 2147483647
+      const leaf = (x, y, a = r() * 3, k = 8 + r() * 6) => { g.fillStyle = '#3d5a45'; g.beginPath(); g.ellipse(x, y, k, k * 0.5, a, 0, 7); g.fill() }
+      for (let i = 0; i < 230; i++) leaf(30 + (i % 14) * 62 + r() * 34, 30 + Math.floor(i / 14) * 72 + r() * 40)
+      for (let i = 0; i < 7; i++) leaf(100 + i * 24, 1235, 0.2, 9)
+    },
+    stains: (g) => { line(g, 500, 26); let s = 7; const r = () => (s = (s * 16807) % 2147483647) / 2147483647; for (let i = 0; i < 80; i++) { g.beginPath(); g.arc(r() * 900, r() * 1270, 2 + r() * 6, 0, 7); g.fill() } },
+    number: (g) => { g.fillStyle = '#222'; g.font = '40px serif'; g.fillText('No. 2024-0137', 200, 500) },
     room: (g) => { // a window frame, a wall and a lamp
       g.fillStyle = '#dfe9e8'; g.fillRect(0, 0, 900, 1270); g.fillStyle = '#9dbdb9'; g.fillRect(230, 380, 700, 520); g.fillStyle = '#6f8a88'; g.fillRect(200, 340, 40, 900); g.fillRect(200, 880, 700, 34)
       g.save(); g.translate(260, 1000); g.rotate(0.5); g.fillStyle = '#fff'; g.fillRect(0, 0, 420, 40); g.restore()
@@ -132,8 +141,8 @@ test('round button: gone while pages are selected, and the last page can be scro
   await expect(button(page, /^Scanning with AI/)).toHaveCount(0)
 })
 
-for (const kind of ['text', 'line', 'small', 'faint', 'big', 'side', 'tilted', 'white', 'shade', 'empty', 'room', 'wood', 'noise', 'drawing']) {
-  const yes = !['empty', 'room', 'wood', 'noise', 'drawing'].includes(kind)
+for (const kind of ['text', 'line', 'small', 'faint', 'big', 'side', 'tilted', 'white', 'shade', 'stains', 'number', 'empty', 'room', 'wood', 'noise', 'drawing', 'floor']) {
+  const yes = !['empty', 'room', 'wood', 'noise', 'drawing', 'floor'].includes(kind)
   test(`text check: ${kind} is a page ${yes ? 'with' : 'without'} text`, async ({ page }) => {
     await page.goto('/')
     const { ids } = await draw(page, kind)

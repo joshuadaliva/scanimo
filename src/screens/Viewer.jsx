@@ -3,10 +3,11 @@ import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from '
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, deleteDoc, deletePages, pagesOf } from '../db'
 import { getDraft, openPage } from '../draft'
+import { stopPages, useReading } from '../ai/job'
 import { contain, useZoom } from '../zoom'
 import AiPage, { useFonts } from '../components/AiPage'
 import ExportSheet from '../components/ExportSheet'
-import { BlobImage, Button, ConfirmSheet, Icon, IconButton, MenuItem, Sheet, Spinner, TopBar } from '../components/ui'
+import { BlobImage, Button, ConfirmSheet, Icon, IconButton, MenuItem, ReadingNote, Sheet, Spinner, TopBar } from '../components/ui'
 
 // One page, big. Swipe or use the arrows for the others.
 export default function Viewer() {
@@ -17,6 +18,7 @@ export default function Viewer() {
   const [sheet, setSheet] = useState(null)
   const [pull, setPull] = useState({ dx: 0, ease: false })
   const strip = useRef()
+  const reading = useReading()
   const turning = useRef(0)
   const data = useLiveQuery(async () => {
     const page = await db.pages.get(id)
@@ -55,6 +57,7 @@ export default function Viewer() {
 
   const back = `/view/${id}${fresh}`
   const close = () => setSheet(null)
+  const locked = reading.has(id) // the AI reads it right now
   const edit = (erase) => {
     openPage(page, at + 1, back)
     if (erase) getDraft().only = 'erase'
@@ -62,13 +65,14 @@ export default function Viewer() {
   }
   async function remove() {
     close()
+    stopPages([id])
     const next = pages[at + 1] || pages[at - 1]
     if (!next) { await deleteDoc(page.docId); return go('/', { replace: true }) }
     go(`/view/${next.id}${fresh}`, { replace: true })
     await deletePages(page.docId, [id])
   }
-  const tool = (icon, text, onClick, mark) => (
-    <button type="button" onClick={onClick} className="flex min-h-14 flex-1 flex-col items-center justify-center gap-1 rounded-xl text-[13px] font-bold">
+  const tool = (icon, text, onClick, mark, off) => (
+    <button type="button" disabled={off} onClick={onClick} className="disabled:opacity-40 flex min-h-14 flex-1 flex-col items-center justify-center gap-1 rounded-xl text-[13px] font-bold">
       <span className={mark ? 'rounded-lg bg-marker px-2 text-[#12192b]' : ''}><Icon name={icon} /></span>{text}
     </button>
   )
@@ -111,10 +115,10 @@ export default function Viewer() {
           </div>
         )}
         <div className="mx-auto flex max-w-xl px-3">
-          {tool('crop', 'Edit', () => edit())}
-          {tool('eraser', 'Erase', () => edit(true))}
-          {page.ai ? tool('marker', page.ai.checked ? 'AI' : 'Check AI', () => go(`/compare/${id}`, { state: { back } }), !page.ai.checked) : tool('marker', 'AI', () => go(`/ai/${page.docId}?pages=${id}`))}
-          {tool('share', 'Export', () => setSheet('export'))}
+          {tool('crop', 'Edit', () => edit(), false, locked)}
+          {tool('eraser', 'Erase', () => edit(true), false, locked)}
+          {locked ? tool('spark', 'Progress', () => go(`/ai/${page.docId}/run`), true) : page.ai ? tool('marker', page.ai.checked ? 'AI' : 'Check AI', () => go(`/compare/${id}`, { state: { back } }), !page.ai.checked) : tool('marker', 'AI', () => go(`/ai/${page.docId}?pages=${id}`))}
+          {tool('share', 'Export', () => setSheet('export'), false, locked)}
         </div>
         {/* The page is already kept. This goes to the whole scan. */}
         {fresh && <div className="mx-auto mt-2 flex max-w-xl px-5"><Button className="flex-1" onClick={() => go(`/doc/${page.docId}`, { replace: true })}>Save</Button></div>}
@@ -122,8 +126,9 @@ export default function Viewer() {
       {sheet === 'export' && <ExportSheet doc={now.doc} pages={pages} start={[id]} onClose={close} />}
       {sheet === 'menu' && (
         <Sheet title={`Page ${at + 1}`} onClose={close}>
+          {locked && <ReadingNote />}
           <div>
-            <MenuItem icon="camera" onClick={() => go(`/camera?doc=${page.docId}&page=${id}`)}>{page.ai ? 'Retake (removes the AI page)' : 'Retake'}</MenuItem>
+            <MenuItem icon="camera" disabled={locked} onClick={() => go(`/camera?doc=${page.docId}&page=${id}`)}>{page.ai ? 'Retake (removes the AI page)' : 'Retake'}</MenuItem>
             <MenuItem icon="trash" danger onClick={() => setSheet('delete')}>Delete page</MenuItem>
           </div>
         </Sheet>

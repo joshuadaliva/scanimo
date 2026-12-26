@@ -122,3 +122,23 @@ test('words are split where the paper breaks them', () => {
   expect(splitLike('Date of the first day of work'.split(' '), linesIn(block([110, 120, 80])), wide)).toHaveLength(3)
   expect(splitLike(['One'], [{}, {}], wide)).toBe(null)
 })
+
+// A photo with a blue tint: black ink looks dark blue on the whole page
+const ink = (c, more) => ({ parts: readInk(words(c, more)) })
+test('black ink in a clearly tinted photo is still black', () => {
+  for (const c of [[36, 40, 66], [40, 45, 62], [58, 46, 38]]) expect(wordColors([ink(c), ink(c), ink(c), ink(c)]), String(c)).toEqual(['', '', '', ''])
+})
+test('also with only one or two texts on the page', () => {
+  expect(wordColors([ink([36, 40, 66])])).toEqual([''])
+  expect(wordColors([ink([36, 40, 66]), ink([36, 40, 66])])).toEqual(['', ''])
+})
+test('red and blue words in a tinted photo keep their color', () => {
+  const t = [36, 40, 66], [a, b, red, c, blue, d] = wordColors([ink(t), ink(t), ink([190, 30, 50]), ink(t), ink([40, 70, 190]), ink(t)])
+  expect([a, b, c, d]).toEqual(['', '', '', ''])
+  expect(hue(red) < 180 ? hue(red) : 360 - hue(red)).toBeLessThan(20)
+  expect(hue(blue)).toBeGreaterThan(205); expect(hue(blue)).toBeLessThan(245)
+})
+test('a page printed fully in a clear color keeps it', () => {
+  for (const c of [[31, 63, 174], [31, 56, 120], [176, 32, 32], [30, 120, 50]]) for (const x of wordColors([ink(c), ink(c), ink(c), ink(c)])) expect(x, String(c)).not.toBe('')
+  expect(wordColors([ink([31, 63, 174])])[0]).not.toBe('')
+})

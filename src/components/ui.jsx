@@ -34,6 +34,7 @@ const PATHS = {
   up: 'M12 20V9M8 12.500L12 9l4 3.500M5 4h14',
   alert: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7.5V13M12 16.4h.01',
   bang: 'M12 5v9M12 18.500h.01',
+  stop: 'M8 7h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1',
   lock: 'M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2M8 11V8a4 4 0 0 1 8 0v3',
   alignleft: 'M4 6h16M4 12h10M4 18h13',
   aligncenter: 'M4 6h16M7 12h10M6 18h12',
@@ -169,6 +170,9 @@ export function Field({ label, value, onChange, ...rest }) {
     </label>
   )
 }
+
+// Instead of the usual menu entries, while the AI reads this page.
+export const ReadingNote = () => <p className="rounded-[14px] bg-[#fff6cc] px-3.5 py-3 text-[15px] leading-snug font-semibold text-[#12192b]">AI is reading this page. You can change it when it is ready.</p>
 
 export function ConfirmSheet({ title, text, action, onYes, onClose }) {
   return (
