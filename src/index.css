@@ -92,10 +92,13 @@
 
 .beam { animation: beam 2.4s ease-in-out infinite alternate; }
 @keyframes beam { from { top: 0; } to { top: 100%; } }
+/* The same line over a big photo. It moves as a layer of its own, so the photo is not drawn again and the text check stays fast. */
+.sweep { will-change: transform; animation: sweep 2.4s ease-in-out infinite alternate; }
+@keyframes sweep { to { transform: translateY(100%); } }
 /* Paper Stack: the score jumps a little with every sheet. */
 .pop { animation: pop 0.24s 0.1s ease-out; }
 @keyframes pop { 40% { transform: scale(1.18); } }
 @media (prefers-reduced-motion: reduce) {
   .pop { animation: none; }
 }
-@media (prefers-reduced-motion: reduce) { .beam { animation: none; top: 50%; } }
+@media (prefers-reduced-motion: reduce) { .beam { animation: none; top: 50%; } .sweep { animation: none; transform: translateY(50%); } }

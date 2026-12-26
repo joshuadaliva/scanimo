@@ -27,7 +27,7 @@ test('the setup screen is unchanged: no speed choice', async ({ page }) => {
   await expect(page.getByText('Speed')).toHaveCount(0)
 })
 test('four pages, two at a time, then the first one is shown for checking', async ({ page }) => {
-  const log = await gemini(page, () => ({ wait: 700 }))
+  const log = await gemini(page, () => ({ wait: 3000 }))
   const { docId, ids } = await makeScan(page, 4)
   await start(page, docId, 4)
   await expect(page.getByText('Gemini is reading it')).toHaveCount(2)

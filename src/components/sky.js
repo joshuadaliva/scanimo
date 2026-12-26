@@ -91,10 +91,19 @@ export function drawGame(c, { W, H, time, up, camera, game, land, piece, next, c
   }
   c.globalAlpha = 1
 
-  // The stack. It goes on below the first sheet, so it never stands on nothing.
   const n = game.stack.length, foot = Math.max(H * 0.7, 330), yOf = (i) => foot + (camera - 1 - i) * HIGH, xOf = (x) => left + 12 + (x / FIELD) * (WIDE - 24), wOf = (w) => (w / FIELD) * (WIDE - 24)
-  for (let i = Math.max(-14, n - 24); i < n; i++) {
-    const s = game.stack[Math.max(0, i)], y = yOf(i)
+  // The stack stands on a table, so the number of sheets is the score. The table and the floor stay behind on the way up.
+  const base = game.stack[0], tx = xOf(base.x), tw = wOf(base.w), ty = yOf(0) - HIGH + 2, floor = yOf(0) + (H - 28 - foot) * 0.62
+  if (floor < H + 200) {
+    c.fillStyle = '#9fb4ff'; c.beginPath(); c.ellipse(W / 2, floor + 430, W * 0.9 + 150, 446, 0, 0, 7); c.fill()
+    c.fillStyle = 'rgba(18,25,43,.13)'; c.beginPath(); c.ellipse(W / 2, floor + 3, tw * 0.56, 7, 0, 0, 7); c.fill()
+    c.strokeStyle = '#12192b'; c.lineWidth = 7; c.lineCap = 'round'
+    for (const side of [-1, 1]) { c.beginPath(); c.moveTo(W / 2 + side * tw * 0.36, ty + 10); c.lineTo(W / 2 + side * tw * 0.42, floor); c.stroke() }
+    c.lineWidth = 4; c.beginPath(); c.moveTo(W / 2 - tw * 0.39, ty + (floor - ty) * 0.55); c.lineTo(W / 2 + tw * 0.39, ty + (floor - ty) * 0.55); c.stroke()
+    c.fillStyle = '#12192b'; shape(c, tx, ty, tw, 13, 5); c.fill()
+  }
+  for (let i = Math.max(1, n - 24); i < n; i++) {
+    const s = game.stack[i], y = yOf(i)
     if (y > H + HIGH) continue
     const newest = i === n - 1 && n > 1 && !game.over
     let above = 0, squash = 1
@@ -110,7 +119,7 @@ export function drawGame(c, { W, H, time, up, camera, game, land, piece, next, c
     }
   }
   const fog = c.createLinearGradient(0, H * 0.8, 0, H - 26)
-  fog.addColorStop(0, `rgba(${bottom},0)`); fog.addColorStop(1, `rgb(${bottom})`)
+  fog.addColorStop(0, `rgba(${bottom},0)`); fog.addColorStop(1, `rgba(${bottom},${clamp((camera - 6) / 4)})`)
   c.fillStyle = fog; c.fillRect(0, H * 0.8, W, H)
 
   if (piece) {

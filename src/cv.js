@@ -49,11 +49,11 @@ export function shrink(source, w, h, max) {
   return c
 }
 
-const grab = (c) => {
+export const grab = (c) => {
   const d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height)
   return { data: d.data.buffer, w: c.width, h: c.height }
 }
-const put = (img) => {
+export const put = (img) => {
   const c = newCanvas(img.w, img.h)
   c.getContext('2d', { willReadFrequently: true }).putImageData(new ImageData(new Uint8ClampedArray(img.data), img.w, img.h), 0, 0)
   return c

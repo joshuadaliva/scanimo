@@ -38,6 +38,7 @@ test('play while one page is read: points, the page gets ready, and the user dec
   await button(page, 'Play while you wait').click()
   await expect(page.getByRole('heading', { name: 'Paper Stack' })).toBeVisible()
   await expect(page.getByText('Gemini is reading page 1')).toBeVisible()
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/game-0.png` })
   for (let i = 1; i <= 3; i++) { await tapWhen(page, GOOD); expect(await score(page)).toBe(i) }
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/game.png` })
   finish()

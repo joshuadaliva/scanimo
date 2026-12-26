@@ -4,10 +4,10 @@ import { drop, newGame } from '../../src/stack'
 
 // A picture that only remembers what is drawn: every box with its color, and every number.
 function paper(round = true) {
-  const log = { boxes: [], numbers: [], sky: [] }
+  const log = { boxes: [], numbers: [], sky: [], legs: [], floor: [] }
   let path = null
   const note = (...n) => log.numbers.push(...n)
-  const c = { globalAlpha: 1, save() {}, restore() {}, translate: note, scale: note, rotate: note, beginPath() {}, arc: note, stroke() {},
+  const c = { globalAlpha: 1, save() {}, restore() {}, translate: note, scale: note, rotate: note, beginPath() {}, arc: note, stroke() {}, moveTo: note, lineTo(...n) { note(...n); log.legs.push(n) }, ellipse(...n) { note(...n); log.floor.push(n[1] - n[3]) },
     rect(...n) { note(...n); path = n }, fillRect(...n) { note(...n) }, fill() { if (path) log.boxes.push({ at: path, color: c.fillStyle, alpha: c.globalAlpha }); path = null },
     createLinearGradient(...n) { note(...n); const stops = []; log.sky.push(stops); return { addColorStop: (at, color) => { note(at); stops.push(color) } } } }
   if (round) c.roundRect = (x, y, w, h, r) => { note(x, y, w, h, r); path = [x, y, w, h] }
@@ -16,6 +16,7 @@ function paper(round = true) {
 const tower = (n) => { let g = newGame(); for (let i = 0; i < n; i++) g = drop({ ...g, moving: { ...g.moving, x: g.stack.at(-1).x } }); return g }
 const scene = (n, more = {}) => ({ W: 360, H: 560, time: 3.3, up: n, camera: n + 1, game: tower(n), land: 9, piece: null, next: 0, calm: false, ...more })
 const rgb = (c) => (c[0] === '#' ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : c.match(/\d+/g).slice(0, 3).map(Number))
+const table = (log) => log.boxes.find((b) => b.color === '#12192b')
 const sheets = (log) => log.boxes.filter((b) => b.at[2] > 100 && b.at[3] > 15)
 
 for (const [W, H] of [[360, 560], [360, 400], [1024, 700], [360, 900]]) test(`only real numbers, on the way from day to night, ${W} x ${H}`, () => {
@@ -28,7 +29,7 @@ for (const [W, H] of [[360, 560], [360, 400], [1024, 700], [360, 900]]) test(`on
 test('the moving sheet and the top sheet are always in view', () => {
   for (const H of [400, 470, 560, 900]) for (const n of [0, 1, 5, 40]) {
     const { c, log } = paper(); drawGame(c, scene(n, { H }))
-    const [moving] = sheets(log).slice(-1), top = sheets(log).at(-2)
+    const [moving] = sheets(log).slice(-1), top = n ? sheets(log).at(-2) : table(log)
     expect(moving.at[1]).toBeGreaterThan(150); expect(moving.at[1] + moving.at[3]).toBeLessThan(top.at[1] + 1); expect(top.at[1] + top.at[3]).toBeLessThan(H - 28)
   }
 })
@@ -60,4 +61,26 @@ test('calm: the picture is the same at any time, without a cut piece', () => {
 test('a phone that cannot draw round corners still shows everything', () => {
   const a = paper(), b = paper(false); drawGame(a.c, scene(9)); drawGame(b.c, scene(9))
   expect(sheets(b.log)).toHaveLength(sheets(a.log).length)
+})
+test('the number of sheets is the score, from an empty table on', () => {
+  for (const H of [400, 560, 900]) for (let n = 0; n <= (H < 500 ? 3 : 5); n++) { // more do not fit on a short screen
+    const { c, log } = paper(); drawGame(c, scene(n, { H, next: 1 }))
+    expect(sheets(log), `${n} sheets, ${H} high`).toHaveLength(n)
+  }
+})
+test('the table stands on the floor, the first sheet lies on it, and both stay behind on the way up', () => {
+  for (const H of [400, 560, 900]) {
+    const { c, log } = paper(); drawGame(c, scene(0, { H }))
+    const feet = Math.max(...log.legs.map((l) => l[1])), top = table(log).at
+    expect(feet).toBeGreaterThan(top[1] + top[3] + 10); expect(feet).toBeLessThan(H - 28); expect(Math.min(...log.floor)).toBeLessThan(feet)
+    const one = paper(); drawGame(one.c, scene(1, { H, next: 1 }))
+    const [first] = sheets(one.log), t = table(one.log).at
+    expect(t[1] - first.at[1] - first.at[3]).toBeGreaterThanOrEqual(0); expect(t[1] - first.at[1] - first.at[3]).toBeLessThan(4)
+    expect(first.at[0]).toBeCloseTo(t[0], 5); expect(first.at[2]).toBeCloseTo(t[2], 5) // as wide as the table
+  }
+  const high = paper(); drawGame(high.c, scene(30)); expect(table(high.log)).toBeUndefined()
+})
+test('starting again: the table comes back into view', () => {
+  const { c, log } = paper(); drawGame(c, scene(0, { up: 12, camera: 1.2 }))
+  expect(table(log).at[1]).toBeLessThan(560 - 28); expect(sheets(log)).toHaveLength(1) // only the moving one
 })

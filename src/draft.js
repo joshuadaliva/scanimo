@@ -1,6 +1,6 @@
 // The page being worked on, between the camera, corners, filters and eraser screens.
-import { applyFilter, findPaper, isBlurry, readPhoto, rotate, shrink, toBlob, warp, GUESS, WHOLE } from './cv'
-import { hasWords } from './ai/builder'
+import { applyFilter, findPaper, grab, isBlurry, readPhoto, rotate, shrink, toBlob, warp, GUESS, WHOLE } from './cv'
+import { hasWords, warmBuilder } from './ai/builder'
 import { savePage } from './db'
 import { erased, moveStrokes } from './erase'
 import { filterPref, qualityPref } from './prefs'
@@ -19,10 +19,12 @@ export const clearDraft = () => { draft = null }
 
 // photo is a canvas. Extra: docId, pageId (when replacing a page), folderId, number
 export async function startDraft(photo, extra = {}) {
+  warmBuilder()
   const { corners: found } = await findPaper(photo, photo.width, photo.height)
-  const blurry = await isBlurry(photo, photo.width, photo.height, found || WHOLE)
-  draft = { photo, corners: found || GUESS, found: !!found, blurry, rotation: 0, filter: filterPref.get(), quality: qualityPref.get(), flat: null, ...extra }
-  return draft
+  const made = { photo, corners: found || GUESS, found: !!found, rotation: 0, filter: filterPref.get(), quality: qualityPref.get(), flat: null, ...extra }
+  findText(made) // the next screen waits for it
+  made.blurry = await isBlurry(photo, photo.width, photo.height, found || WHOLE)
+  return (draft = made)
 }
 // Opens a saved page. Nothing is read or worked out yet, so the next screen shows at once.
 // back = the screen to return to, instead of the scan.
@@ -70,9 +72,14 @@ export async function flatten(d) {
 }
 
 // Is there any text on a new photo? It looks at the photo without a filter, because a filter can turn a wall into lines.
+// The user waits for this, so the photo is made small first. Its pixels go over as they are: making a JPG of them takes
+// a phone up to a second, because it does that only when nothing else is going on.
+const LOOK = 1200 // the size that words.js works with
 export const findText = (d) => (d.text ||= (async () => {
-  const flat = await flatten(d)
-  return hasWords(await toBlob(shrink(flat, flat.width, flat.height, 1200), 0.92))
+  const { photo, corners } = d, side = (k, long) => (Math.max(...corners.map((p) => p[k])) - Math.min(...corners.map((p) => p[k]))) * long
+  const k = Math.min(1, LOOK / Math.max(side('x', photo.width), side('y', photo.height)))
+  const flat = await warp(shrink(photo, photo.width, photo.height, Math.max(photo.width, photo.height) * k), corners)
+  return hasWords(grab(shrink(flat, flat.width, flat.height, LOOK)))
 })().catch(() => true))
 
 // The page in full size with one look, without the eraser. The last one is remembered.
