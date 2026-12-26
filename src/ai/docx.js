@@ -1,6 +1,7 @@
 // AI pages as a Word file: real paragraphs and tables, placed where they are on the paper.
 import { newCanvas, readPhoto } from '../cv'
 import { makeZip } from '../zip'
+import { pageParts } from './parts'
 import { FONTS, indentOf, lineWidths, loadFonts, measure, parse, plain } from './layout'
 
 const tw = (pt) => Math.round(pt * 20) // twips
@@ -16,6 +17,9 @@ const runs = (line, t) => line.map((r) => run(r, t)).join('')
 const para = ({ before = 0, line, tabs = '', left = 0, first = 0, right = 0, jc = 'left', inner = '' }) =>
   `<w:p><w:pPr>${tabs && `<w:tabs>${tabs}</w:tabs>`}<w:spacing w:before="${tw(before)}" w:after="0" w:line="${Math.max(20, tw(line))}" w:lineRule="exact"/><w:ind w:left="${tw(left)}" w:right="${tw(right)}"${first ? ` w:firstLine="${tw(first)}"` : ''}/><w:jc w:val="${jc}"/></w:pPr>${inner}</w:p>`
 const gap = (h, extra = '') => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="${Math.max(20, tw(h))}" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr>${extra}</w:pPr></w:p>`
+
+// Holds the pictures and lines that float on the page.
+const tiny = (floats) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr>${floats}</w:p>`
 
 const rows = (t) => t.text.split('\n').length
 const top = (t) => t.base - t.size * 0.75
@@ -303,10 +307,13 @@ export async function aiDocx(pages) {
   const media = []
   const addMedia = (blob, ext) => { media.push([`word/media/image${media.length + 1}.${ext}`, blob]); return `rIdImg${media.length}` }
   let body = ''
+  // Word's own headers and footers: each is a file of its own.
+  const parts = []
+  const addPart = (kind, xml) => { parts.push({ kind, xml, name: `${kind}${parts.length + 1}` }); return `<w:${kind}Reference w:type="default" r:id="rIdPart${parts.length}"/>` }
 
   for (let n = 0; n < pages.length; n++) {
     const p = pages[n]
-    let W, H, floats = '', content = '', margin
+    let W, H, floats = '', content = '', margin, header, footer
     if (!p.ai) {
       // A page without AI goes in as a picture.
       const k = p.w > p.h ? 841.89 / p.w : 595.28 / p.w
@@ -316,8 +323,9 @@ export async function aiDocx(pages) {
       margin = { l: 36, r: 36, t: 36, b: 36 }
     } else {
       ;({ W, H } = p.ai)
-      const { items } = p.ai
-      await loadFonts(items)
+      const own = pageParts(p.ai)
+      const items = p.ai.items.filter((i) => !own.header.has(i) && !own.footer.has(i))
+      await loadFonts(p.ai.items)
       const all = items.filter((t) => t.type === 'text')
       const tables = (p.ai.tables || []).map((t) => (t.border !== 'none' && !items.some((i) => i.type === 'line' && i.table === t.id) ? { ...t, border: 'none' } : t))
       const loose = []
@@ -392,8 +400,9 @@ export async function aiDocx(pages) {
         tables.push(grow({ id, xs: [u.x, u.x + u.w], ys: [u.y, u.y + u.h], border: u.stroke ? 'outside' : 'none', owner: [['0,0']] }))
       }
 
-      const l = Math.max(8, Math.min(W / 3, ...loose.map((t) => t.x), ...tables.map((t) => t.xs[0])))
-      const r = Math.min(W - 6, Math.max(W * 0.6, ...loose.map(widest), ...tables.map((t) => t.xs.at(-1))) + 6)
+      const apart = [...own.header, ...own.footer].filter((t) => t.type === 'text')
+      const l = Math.max(8, Math.min(W / 3, ...[...loose, ...apart].map((t) => t.x), ...tables.map((t) => t.xs[0])))
+      const r = Math.min(W - 6, Math.max(W * 0.6, ...[...loose, ...apart].map(widest), ...tables.map((t) => t.xs.at(-1))) + 6)
       const area = { x: l, w: r - l, spare: Math.max(0, W - r - 6) }
       const start = Math.max(1, Math.min(H / 2, ...loose.map((t) => lineTop(t.base, t.lh)), ...tables.map((t) => t.ys[0])) - 1)
       const high = (t) => t.ys.at(-1) - t.ys[0]
@@ -441,28 +450,66 @@ export async function aiDocx(pages) {
       content = rest.xml
       margin = { l, r: W - r, t: start, b: Math.max(4, Math.min(36, H - rest.y - 40)) } // room at the end, so a line more does not start a new page
 
+      // A header starts where it is on the paper, a footer is measured from the bottom.
+      const part = async (set) => {
+        const words = [...set].filter((i) => i.type === 'text')
+        const from = Math.max(1, Math.min(H - 20, ...words.map((t) => lineTop(t.base, t.lh)), ...(words.length ? [] : [...set].map((i) => i.y ?? i.y1))) - 1)
+        const { xml, y } = flow(words, area, from + 1)
+        return { from, y, xml: `${tiny(await float([...set]))}${xml || gap(1)}` }
+      }
+      const float = async (list) => {
+        let xml = ''
+        for (const it of list) if (it.type === 'image') xml += picture(it, it.kind === 'photo' ? addMedia(it.blob, 'jpg') : addMedia(await seeThrough(it.blob), 'png'), true); else if (it.type === 'line') xml += shape(it)
+        return xml
+      }
+      if (own.header.size) {
+        const h = await part(own.header)
+        header = addPart('header', h.xml)
+        margin.head = h.from
+      }
+      if (own.footer.size) {
+        const f = await part(own.footer)
+        if (f.from - rest.y > 14) {
+          footer = addPart('footer', f.xml)
+          margin.foot = Math.max(0, H - f.y - 1)
+          margin.b = Math.max(margin.b, H - f.from)
+        } else { // no room between them: a line more would then start a new page
+          floats += await float([...own.footer])
+          content += flow([...own.footer].filter((i) => i.type === 'text'), area, rest.y).xml
+        }
+      }
+
       for (const it of items) {
         if (it.type === 'image') floats += picture(it, it.kind === 'photo' ? addMedia(it.blob, 'jpg') : addMedia(await seeThrough(it.blob), 'png'), true)
         else if ((it.type === 'line' || it.type === 'box') && !(it.table && tables.length) && !placed.has(it)) floats += shape(it)
       }
     }
-    const m = Object.fromEntries(Object.entries(margin).map(([k, v]) => [k, tw(v)]))
-    const section = `<w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="${tw(W)}" w:h="${tw(H)}"${W > H ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${m.t}" w:right="${m.r}" w:bottom="${m.b}" w:left="${m.l}" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr>`
-    body += `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr>${floats}</w:p>${content}`
+    const m = Object.fromEntries(Object.entries({ head: 0, foot: 0, ...margin }).map(([k, v]) => [k, tw(v)]))
+    // Without one of its own, a page would repeat the one of the page before it.
+    if (!header && parts.some((x) => x.kind === 'header')) header = addPart('header', gap(1))
+    if (!footer && parts.some((x) => x.kind === 'footer')) footer = addPart('footer', gap(1))
+    const section = `<w:sectPr>${header || ''}${footer || ''}<w:type w:val="nextPage"/><w:pgSz w:w="${tw(W)}" w:h="${tw(H)}"${W > H ? ' w:orient="landscape"' : ''}/><w:pgMar w:top="${m.t}" w:right="${m.r}" w:bottom="${m.b}" w:left="${m.l}" w:header="${m.head}" w:footer="${m.foot}" w:gutter="0"/></w:sectPr>`
+    body += tiny(floats) + content
     body += n < pages.length - 1 ? gap(1, section) : gap(1) + section
   }
 
   const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"'
   const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
   const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const pictureRels = media.map(([f], i) => [`rIdImg${i + 1}`, `<Relationship Id="rIdImg${i + 1}" Type="${REL}/image" Target="${f.slice(5)}"/>`])
+  const relsFor = (xml) => pictureRels.filter(([id]) => xml.includes(`"${id}"`)).map(([, r]) => r).join('')
   const WML = 'application/vnd.openxmlformats-officedocument.wordprocessingml'
   return makeZip([
-    ['[Content_Types].xml', `${X}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="${WML}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${WML}.styles+xml"/><Override PartName="/word/settings.xml" ContentType="${WML}.settings+xml"/></Types>`],
+    ['[Content_Types].xml', `${X}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="${WML}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${WML}.styles+xml"/><Override PartName="/word/settings.xml" ContentType="${WML}.settings+xml"/>${parts.map((x) => `<Override PartName="/word/${x.name}.xml" ContentType="${WML}.${x.kind}+xml"/>`).join('')}</Types>`],
     ['_rels/.rels', `${X}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`],
-    ['word/_rels/document.xml.rels', `${X}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${REL}/settings" Target="settings.xml"/>${media.map(([f], i) => `<Relationship Id="rIdImg${i + 1}" Type="${REL}/image" Target="${f.slice(5)}"/>`).join('')}</Relationships>`],
+    ['word/_rels/document.xml.rels', `${X}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${REL}/settings" Target="settings.xml"/>${relsFor(body)}${parts.map((x, i) => `<Relationship Id="rIdPart${i + 1}" Type="${REL}/${x.kind}" Target="${x.name}.xml"/>`).join('')}</Relationships>`],
     ['word/styles.xml', `${X}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>`],
     ['word/settings.xml', `${X}<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`],
     ['word/document.xml', `${X}<w:document ${NS}><w:body>${body}</w:body></w:document>`],
+    ...parts.flatMap(({ kind, name, xml }) => {
+      const tag = kind === 'header' ? 'hdr' : 'ftr', rels = relsFor(xml)
+      return [[`word/${name}.xml`, `${X}<w:${tag} ${NS}>${xml}</w:${tag}>`], ...(rels ? [[`word/_rels/${name}.xml.rels`, `${X}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`]] : [])]
+    }),
     ...media,
   ], `${WML}.document`)
 }

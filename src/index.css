@@ -88,4 +88,8 @@
 
 .beam { animation: beam 2.4s ease-in-out infinite alternate; }
 @keyframes beam { from { top: 0; } to { top: 100%; } }
+/* The piece of a sheet that missed the stack */
+.cut-off { animation: cut-off 0.45s ease-in forwards; }
+@keyframes cut-off { to { transform: translateY(150px) rotate(8deg); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .cut-off { display: none; } }
 @media (prefers-reduced-motion: reduce) { .beam { animation: none; top: 50%; } }
