@@ -156,7 +156,8 @@ export async function buildPage(reply, page, { paper, matchFonts, keepImages, mo
     })
     made.set(t, texts.at(-1))
   }
-  if (!texts.length && !reply.images?.length) throw new AiError('No text was found on this page.', 'empty')
+  // A photo of something that is not a paper comes back as one picture. Handwriting, logos and signatures are worth a page.
+  if (!texts.length && !reply.images?.some((m) => !['photo', 'drawing'].includes(m.kind))) throw new AiError('No text was found on this page.', 'empty')
   if (!texts.length) keepImages = true // only pictures: without them the page would be empty
   await loadFonts(texts)
 

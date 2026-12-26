@@ -64,7 +64,7 @@ test('a miss ends the round, the best score stays, and it can be played again', 
   await expect(button(page, DROP)).toBeDisabled()
   await button(page, 'Play again').click()
   expect(await score(page)).toBe(0)
-  await page.goto(`/#/doc/${docId}`); await page.getByRole('link', { name: /Scanning with AI/ }).click()
+  await page.goto(`/#/doc/${docId}`); await page.getByRole('button', { name: /Scanning with AI/ }).click()
   await button(page, 'Play while you wait').click()
   await tapWhen(page, GOOD)
   await expect(page.getByText(new RegExp(`Best ${first}|Perfect!`))).toBeVisible()

@@ -4,10 +4,24 @@ import { getKey, setKeyWorks } from '../prefs'
 const API = 'https://generativelanguage.googleapis.com/v1beta'
 
 export class AiError extends Error {
-  constructor(message, kind = 'other') {
+  constructor(message, kind = 'other', wait) {
     super(message)
-    this.kind = kind // key | model | limit | busy | network | other
+    this.kind = kind // key | model | limit | daily | busy | network | other
+    this.wait = wait // limit: how long Google asks to wait, in ms, if it says so
   }
+}
+
+// Google says which limit was reached and how long to wait, but not always.
+const LONG = 120000 // nobody watches a countdown longer than this
+function limit(said, details) {
+  const list = Array.isArray(details) ? details : []
+  const broken = list.flatMap((d) => d?.violations || []).map((v) => v?.quotaId || '')
+  if (/limit: 0\b/.test(said)) return new AiError('This model is not free for your key. Pick another one.', 'daily')
+  if (broken.some((q) => /PerDay/i.test(q))) return new AiError('You used up today’s scans for this model. Pick another model, or try again tomorrow.', 'daily')
+  const time = list.map((d) => /^([\d.]+)s$/.exec(d?.retryDelay || '')).find(Boolean) || /retry in ([\d.]+)s/i.exec(said)
+  const wait = time ? Math.ceil(Number(time[1]) * 1000) : undefined
+  if (wait > LONG) return new AiError(`Gemini asks you to wait ${Math.ceil(wait / 60000)} minutes. You can also pick another model.`, 'daily')
+  return new AiError('You reached this model’s limit. Wait a bit, or try another model.', 'limit', wait)
 }
 
 function explain(status, body) {
@@ -15,7 +29,7 @@ function explain(status, body) {
   if (/api key|api_key|credential/i.test(said) || status === 401) return new AiError('Google did not accept this key. Check it in Settings.', 'key')
   if (status === 403) return new AiError('This key is not allowed to use this model. Try another model or check the key.', 'key')
   if (status === 404) return new AiError('This model is not available for your key. Pick another one.', 'model')
-  if (status === 429) return new AiError('You reached this model’s limit. Wait a bit, or try another model.', 'limit')
+  if (status === 429) return limit(said, body?.error?.details)
   if (status >= 500) return new AiError('Gemini is busy right now. Try again, or try another model.', 'busy')
   return new AiError(`Gemini could not do this${said ? `: ${said.slice(0, 160)}` : '.'}`)
 }

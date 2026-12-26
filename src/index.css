@@ -58,6 +58,8 @@
 
 @layer base {
   html, body { height: 100%; }
+  /* Two fingers do not zoom the app itself: it would stay a little too big and slide around. Pages zoom on their own (zoom.js). */
+  html { touch-action: pan-x pan-y; }
   body {
     background: var(--ground);
     color: var(--ink);
@@ -78,11 +80,13 @@
 @utility safe-bottom { padding-bottom: max(20px, env(safe-area-inset-bottom)); }
 
 .sheet { animation: rise 0.2s ease-out; }
+.float { animation: float 0.25s ease-out; }
+@keyframes float { from { transform: scale(0.6); opacity: 0; } 70% { transform: scale(1.08); } }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
 .blink { animation: blink 0.25s ease-out; }
 @keyframes blink { from { opacity: 0.9; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .sheet, .blink { animation: none; }
+  .sheet, .blink, .float { animation: none; }
   .animate-spin { animation-duration: 3s; }
 }
 

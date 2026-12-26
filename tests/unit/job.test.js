@@ -4,11 +4,12 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 const pages = new Map()
 const saved = []
 const ais = []
+const prepared = [] // ids
 const calls = [] // { id, model, signal, ok, no }
 vi.mock('../../src/db', () => ({ db: { pages: { get: async (id) => pages.get(id) } }, saveAi: async (id, ai) => { saved.push(id); ais.push(ai) } }))
 vi.mock('../../src/cv', () => ({ readPhoto: async (b) => b, toBlob: async (b) => b, shrink: (b) => b, straighten: async (b) => { if (b.broken) throw new Error('no memory'); return b.tilted ? { ...b, size: 9 } : null } }))
 vi.mock('../../src/ai/layout', () => ({ allText: () => '' }))
-vi.mock('../../src/ai/builder', async () => ({ preparePage: (await vi.importActual('../../src/ai/prepare')).preparePage, buildPage: async (reply) => { if (reply === 'empty') throw Object.assign(new Error('No text'), { kind: 'empty' }); return { items: [] } } }))
+vi.mock('../../src/ai/builder', async () => ({ preparePage: ((real) => (b) => { prepared.push(b.id); return real(b) })((await vi.importActual('../../src/ai/prepare')).preparePage), buildPage: async (reply) => { if (reply === 'empty') throw Object.assign(new Error('No text'), { kind: 'empty' }); return { items: [] } } }))
 vi.mock('../../src/ai/gemini', () => ({
   readPage: (jpg, model, signal) => new Promise((ok, no) => {
     calls.push({ id: jpg.id, size: jpg.size, model, ok, no })
@@ -21,10 +22,10 @@ const { skipNote } = await import('../../src/ai/skipped')
 const opts = { paper: 'a4', model: 'm1' }
 const tick = async () => { for (let i = 0; i < 30; i++) await Promise.resolve() }
 const statuses = () => job.getJob().items.map((i) => i.status)
-const error = (kind) => Object.assign(new Error(kind), { kind })
+const error = (kind, wait) => Object.assign(new Error(kind), { kind, wait })
 const start = async (...ids) => { job.addPages(1, ids.map((id) => ({ id, n: id })), opts); await tick() }
 const answer = async (id, reply = {}) => { calls.findLast((c) => c.id === id).ok(reply); await tick() }
-const refuse = async (id, kind) => { calls.findLast((c) => c.id === id).no(error(kind)); await tick() }
+const refuse = async (id, kind, wait) => { calls.findLast((c) => c.id === id).no(error(kind, wait)); await tick() }
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -66,7 +67,7 @@ test('a failed page can be skipped', async () => {
   expect(statuses()).toEqual(['skipped', 'done'])
   expect(job.summary(job.getJob()).finished).toBe(true)
 })
-for (const kind of ['key', 'network']) {
+for (const kind of ['key', 'network', 'daily']) {
   test(`${kind} problem: no more pages are sent`, async () => {
     await start(1, 2, 3, 4)
     await refuse(1, kind); await answer(2)
@@ -79,10 +80,10 @@ for (const kind of ['key', 'network']) {
 test('limit with two at once: rests, then goes on one by one', async () => {
   await start(1, 2, 3)
   await refuse(1, 'limit'); await refuse(2, 'limit')
-  expect(statuses()).toEqual(['wait', 'wait', 'wait'])
+  expect(statuses()).toEqual(['rest', 'rest', 'wait'])
   expect(calls).toHaveLength(2)
   await vi.advanceTimersByTimeAsync(8100)
-  expect(statuses()).toEqual(['read', 'wait', 'wait'])
+  expect(statuses()).toEqual(['read', 'rest', 'wait'])
   await answer(1); expect(statuses()).toEqual(['done', 'read', 'wait'])
   await answer(2); await answer(3)
   expect(saved).toEqual([1, 2, 3])
@@ -92,8 +93,60 @@ test('limit again when alone: stops and says so', async () => {
   await refuse(1, 'limit'); await refuse(2, 'limit')
   await vi.advanceTimersByTimeAsync(8100)
   await refuse(1, 'limit')
-  expect(statuses()).toEqual(['failed', 'wait'])
+  expect(statuses()).toEqual(['failed', 'rest'])
   expect(job.summary(job.getJob()).active).toBe(false)
+})
+test('Google says how long to wait: that time is used, and the page is not prepared again', async () => {
+  await start(1)
+  const before = Date.now()
+  await refuse(1, 'limit', 24000)
+  expect(statuses()).toEqual(['rest'])
+  expect(job.getJob().rest - before).toBe(25000)
+  await vi.advanceTimersByTimeAsync(24000); expect(calls).toHaveLength(1)
+  prepared.length = 0
+  await vi.advanceTimersByTimeAsync(1100); expect(calls).toHaveLength(2)
+  expect(statuses()).toEqual(['read']); expect(prepared).toEqual([])
+  await answer(1)
+  expect(statuses()).toEqual(['done']); expect(saved).toEqual([1])
+})
+test('a page changed during the rest is prepared again', async () => {
+  await start(1); await refuse(1, 'limit')
+  pages.set(1, { ...pages.get(1), rotation: 90, result: { id: 1, size: 7 } })
+  await vi.advanceTimersByTimeAsync(8100)
+  expect(calls.at(-1).size).toBe(7)
+})
+test('many pages: a limit after every few pages only means another rest', async () => {
+  await start(1, 2, 3, 4)
+  await refuse(1, 'limit'); await refuse(2, 'limit')
+  for (const id of [1, 2, 3]) { if (id === 1 || id === 3) await vi.advanceTimersByTimeAsync(8100); await answer(id); if (id === 2) await refuse(3, 'limit') }
+  expect(statuses()).toEqual(['done', 'done', 'done', 'read'])
+  await answer(4)
+  expect(job.summary(job.getJob()).finished).toBe(true)
+})
+test('one page is done while the other one rests', async () => {
+  await start(1, 2)
+  await refuse(1, 'limit'); await answer(2)
+  expect(statuses()).toEqual(['rest', 'done'])
+  await vi.advanceTimersByTimeAsync(8100); await answer(1)
+  expect(statuses()).toEqual(['done', 'done'])
+})
+test('another model instead of waiting', async () => {
+  await start(1, 2, 3)
+  await refuse(1, 'limit', 60000); await refuse(2, 'limit', 60000)
+  job.stopResting(); await tick()
+  expect(statuses()).toEqual(['failed', 'failed', 'wait'])
+  expect(job.getJob().items[0].error.kind).toBe('limit')
+  expect(job.summary(job.getJob()).active).toBe(false)
+  await vi.advanceTimersByTimeAsync(70000); expect(calls).toHaveLength(2) // nothing is sent behind the user's back
+  job.retry('m2'); await tick()
+  expect(statuses()).toEqual(['read', 'read', 'wait'])
+  expect(calls.slice(2).map((c) => c.model)).toEqual(['m2', 'm2'])
+})
+test('cancel during the rest: nothing is sent later, and a new scan does not have to wait', async () => {
+  await start(1); await refuse(1, 'limit', 60000)
+  job.cancel(); await start(2)
+  expect(calls.map((c) => c.id)).toEqual([1, 2])
+  await vi.advanceTimersByTimeAsync(70000); expect(calls).toHaveLength(2)
 })
 test('cancel stops everything and saves nothing more', async () => {
   await start(1, 2, 3)
