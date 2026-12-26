@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { GUESS, WHOLE, detect, validCorners } from '../cv'
 import { pagesOf } from '../db'
@@ -63,7 +63,7 @@ function Editor({ draft }) {
     return () => { off = true; clearTimeout(t) }
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!size) return
     const c = view.current
     // Drawn bigger than shown, so it stays sharp when zoomed in
