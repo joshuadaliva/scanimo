@@ -43,7 +43,10 @@ function Editor({ draft }) {
   const [note, setNote] = useState(!draft.found ? 'No paper edges found. Drag the corners to the page.' : draft.blurry ? 'This photo looks blurry. Scan again for clearer text.' : '')
   const [busy, setBusy] = useState(false)
   const [checking, setChecking] = useState(!draft.editing && !draft.textOk) // is there text on the photo?
-  const [blank, setBlank] = useState(false) // there is none
+  const [blank, setBlank] = useState('') // there is none, so the user is asked: 'first' = right after the photo, 'next' = after "Next"
+  const late = useRef(false) // the check took too long, and has no answer yet
+  const now = useRef()
+  now.current = corners
   const { photo } = draft
 
   const zoom = useZoom({ size: contain(photo.width, photo.height, PAD), pad: PAD, grab })
@@ -53,15 +56,18 @@ function Editor({ draft }) {
   useEffect(() => {
     if (!checking) return
     let off = false
-    const t = setTimeout(setChecking, PATIENCE, false)
+    const t = setTimeout(() => { late.current = true; setChecking(false) }, PATIENCE)
     findText(draft).then((yes) => {
+      clearTimeout(t)
       if (yes) draft.textOk ||= 'found'
       if (off) return
+      late.current = false
       setChecking(false)
-      setBlank(!yes)
+      setBlank(yes ? '' : 'first')
     })
     return () => { off = true; clearTimeout(t) }
   }, [])
+  useEffect(() => () => { now.current = null }, []) // this screen is closed
 
   useLayoutEffect(() => {
     if (!size) return
@@ -144,11 +150,26 @@ function Editor({ draft }) {
       setNote(c ? '' : 'No paper edges found. Drag the corners to the page.')
     } catch (e) { setNote(e.message) }
   }
+  // Without text, only "Keep it" goes on. After X it is checked again, because the corners may be on the page now.
+  async function hasText() {
+    if (draft.textOk || late.current) return true
+    setChecking(true)
+    const yes = await Promise.race([findText(draft), new Promise((ok) => setTimeout(ok, PATIENCE, 'late'))])
+    if (now.current !== corners) { // moved again meanwhile, or the user left
+      if (now.current) setChecking(false)
+      return false
+    }
+    setChecking(false)
+    if (!yes) setBlank('next')
+    else if (yes === true) draft.textOk = 'found'
+    return yes
+  }
   // A saved page goes back to its editor. A new scan is saved here, and opens with its options.
   async function next() {
     if (!validCorners(corners)) return setNote('The corners are crossed. Drag them back to the page’s corners.')
     keepCorners(draft, corners)
     if (draft.editing) return go('/filters')
+    if (!await hasText()) return
     setBusy(true)
     try {
       const docId = await saveDraft(draft)
@@ -162,7 +183,8 @@ function Editor({ draft }) {
   }
   const keep = () => {
     draft.textOk = 'kept'
-    setBlank(false)
+    setBlank('')
+    if (blank === 'next') next()
   }
   const retake = () => {
     const q = new URLSearchParams()
@@ -222,7 +244,7 @@ function Editor({ draft }) {
       </div>
       <Notice onClose={() => setNote('')}>{!checking && !blank && note}</Notice>
       {blank && !drag && !busy && (
-        <Sheet title="No text found" onClose={keep}>
+        <Sheet title="No text found" onClose={() => setBlank('')}>
           <p className="text-base leading-normal text-muted">This does not look like a page with words. You can scan again, or keep it as a photo.</p>
           <Button icon="camera" onClick={retake}>Scan again</Button>
           <Button look="plain" onClick={keep}>Keep it</Button>
